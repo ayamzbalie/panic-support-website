@@ -29,7 +29,7 @@ describe('CalmSetupScreen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show my card' }));
     fireEvent.click(screen.getByRole('switch', { name: 'Larger text' }));
     fireEvent.click(screen.getByRole('switch', { name: 'Discreet mode' }));
-    const saved = readCalmSetup(null);
+    const saved = readCalmSetup(null).setup;
     expect(saved.plan).toEqual(['orient', 'card']);
     expect(saved.sensory.largeText).toBe(true);
     expect(saved.discreet).toBe(true);
@@ -178,10 +178,11 @@ describe('CommunicationCard read aloud', () => {
 });
 
 describe('card storage disclosure', () => {
-  it('tells the user the card words are stored unencrypted on this device', () => {
+  it('tells the user the card words are encrypted on this device only', () => {
     wrap(<CalmSetupScreen onQuickExit={vi.fn()} />);
-    expect(screen.getByText(/not encrypted yet/)).toBeInTheDocument();
+    expect(screen.getByText(/encrypted \(AES-GCM\)/)).toBeInTheDocument();
     expect(screen.getByText(/only on this device/)).toBeInTheDocument();
+    expect(screen.queryByText(/not encrypted yet/)).toBeNull();
   });
 });
 
