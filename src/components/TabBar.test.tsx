@@ -4,7 +4,13 @@ import { describe, expect, it } from 'vitest';
 import TabBar from './TabBar';
 import type { MoreView, TabId } from '../types';
 
-function Harness({ guest = false }: { guest?: boolean }) {
+function Harness({
+  guest = false,
+  compact = false,
+}: {
+  guest?: boolean;
+  compact?: boolean;
+}) {
   const [tab, setTab] = useState<TabId>('more');
   const [moreView, setMoreView] = useState<MoreView>('settings');
   const [moreOpen, setMoreOpen] = useState(false);
@@ -22,6 +28,7 @@ function Harness({ guest = false }: { guest?: boolean }) {
       navExpanded
       onNavToggle={() => {}}
       guest={guest}
+      compact={compact}
     />
   );
 }
@@ -93,5 +100,43 @@ describe('TabBar guest mode', () => {
     expect(
       screen.getAllByRole('button', { name: 'Episode tracker — sign in to use' }).length,
     ).toBeGreaterThan(0);
+  });
+});
+
+describe('TabBar overlap layout (#139)', () => {
+  it('keeps the mobile bar fixed, desktop-hidden, and safe-area padded', () => {
+    render(<Harness />);
+    const nav = screen.getByRole('navigation', { name: 'Mobile navigation' });
+    expect(nav.className).toContain('fixed');
+    expect(nav.className).toContain('inset-x-3');
+    expect(nav.className).toContain('lg:hidden');
+    expect(nav.className).toContain('bottom-3');
+    expect(nav.style.paddingBottom).toBe('env(safe-area-inset-bottom)');
+  });
+
+  it('compacts on chat and hides when the keyboard shrinks the viewport', () => {
+    render(<Harness compact />);
+    const nav = screen.getByRole('navigation', { name: 'Mobile navigation' });
+    expect(nav.className).toContain('bottom-2');
+    expect(nav.className).toContain('[@media(max-height:600px)]:hidden');
+    expect(nav.style.paddingBottom).toBe('env(safe-area-inset-bottom)');
+  });
+
+  it('offsets the More sheet above the bar plus the safe-area inset', () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: /More/ }));
+    const sheet = screen.getByRole('navigation', { name: 'More navigation' });
+    expect(sheet.className).toContain(
+      'bottom-[calc(5.5rem+env(safe-area-inset-bottom))]',
+    );
+  });
+
+  it('offsets the compact More sheet by the slimmer chat bar height', () => {
+    render(<Harness compact />);
+    fireEvent.click(screen.getByRole('button', { name: /More/ }));
+    const sheet = screen.getByRole('navigation', { name: 'More navigation' });
+    expect(sheet.className).toContain(
+      'bottom-[calc(4.1rem+env(safe-area-inset-bottom))]',
+    );
   });
 });
