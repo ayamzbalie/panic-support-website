@@ -185,9 +185,14 @@ describe('EpisodeTracker canonical counting', () => {
     state.collections = {
       episodes: [ep({ context: long, afterwards: url })],
     };
-    render(<EpisodeTracker />);
-    expect(screen.getByText(long).closest('p')).toHaveClass('wrap-anywhere');
-    expect(screen.getByText(url).closest('p')).toHaveClass('wrap-anywhere');
+    const { container } = render(<EpisodeTracker />);
+    const wrapped = [...container.querySelectorAll('p.wrap-anywhere')];
+    for (const text of [long, url]) {
+      expect(
+        wrapped.some((el) => el.textContent?.includes(text)),
+        text.slice(0, 30),
+      ).toBe(true);
+    }
   });
 
   it('new episode strings have Bangla translations', () => {

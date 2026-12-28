@@ -72,15 +72,13 @@ describe('ThoughtJournal quick check-in & CBT validation', () => {
       },
     ];
     const { container } = render(<ThoughtJournal />);
-    expect(screen.getByText(long).closest('p')).toHaveClass('wrap-anywhere');
-    expect(
-      screen.getByText((content) => content.includes(url)).closest('p'),
-    ).toHaveClass('wrap-anywhere');
-    expect(screen.getByText(`${long}z`)).toHaveClass('wrap-anywhere');
-    // Situation, thought, balanced response and next action all wrap.
-    expect(
-      container.querySelectorAll('p.wrap-anywhere').length,
-    ).toBeGreaterThanOrEqual(4);
+    const wrapped = [...container.querySelectorAll('p.wrap-anywhere')];
+    for (const text of [long, url, `${long}z`, `${url}w`]) {
+      expect(
+        wrapped.some((el) => el.textContent?.includes(text)),
+        text.slice(0, 30),
+      ).toBe(true);
+    }
   });
 
   it('shows validation in Full CBT mode when required fields are blank', async () => {

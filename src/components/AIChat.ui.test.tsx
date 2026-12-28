@@ -72,16 +72,38 @@ describe('AIChat transcript and model selector', () => {
     expect(screen.getAllByText('Reflection companion')).toHaveLength(1);
   });
 
-  it('wraps long unbroken text in saved, pending and unsaved user bubbles (#191)', async () => {
+  it('wraps long unbroken text in saved and pending user bubbles (#191)', () => {
     const long = `https://example.com/${'a'.repeat(200)}`;
-    collection.items = [
-      { id: 'u', role: 'user', content: long, createdAt: 1 },
-    ];
-    const { unmount } = render(<AIChat onSettings={() => undefined} />);
-    expect(screen.getByText(long)).toHaveClass('wrap-anywhere');
+    collection.items = [{ id: 'u', role: 'user', content: long, createdAt: 1 }];
+    const { container, unmount } = render(
+      <AIChat onSettings={() => undefined} />,
+    );
+    expect(
+      [...container.querySelectorAll('div.wrap-anywhere')].some((el) =>
+        el.textContent?.includes(long),
+      ),
+    ).toBe(true);
     unmount();
 
+    // Hold the reply in flight so the pending bubble stays on screen.
     collection.items = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise(() => undefined)),
+    );
+    render(<AIChat onSettings={() => undefined} />);
+    fireEvent.change(screen.getByLabelText('Chat message'), {
+      target: { value: long },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(
+      screen.getByTestId('pending-user-message').firstElementChild,
+    ).toHaveClass('wrap-anywhere');
+    vi.unstubAllGlobals();
+  });
+
+  it('wraps long unbroken text in the unsaved user bubble (#191)', async () => {
+    const long = `https://example.com/${'a'.repeat(200)}`;
     vi.mocked(addItem).mockClear();
     vi.mocked(addItem).mockRejectedValueOnce(new Error('offline'));
     render(<AIChat onSettings={() => undefined} />);
@@ -93,16 +115,9 @@ describe('AIChat transcript and model selector', () => {
       target: { value: long },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-
-    // While the reply is pending, the user's own bubble must not force
-    // horizontal scrolling on a narrow phone.
-    expect(
-      screen.getByTestId('pending-user-message').firstElementChild,
-    ).toHaveClass('wrap-anywhere');
-
-    // Same for the unsaved bubble kept on screen when saving fails.
     const unsaved = await screen.findByTestId('unsaved-user-message');
     expect(unsaved.firstElementChild).toHaveClass('wrap-anywhere');
+    expect(unsaved).toHaveTextContent(long);
   });
 
   it('shows a Send key on mobile keyboards', () => {
