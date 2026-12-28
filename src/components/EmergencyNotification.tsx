@@ -267,6 +267,23 @@ export function EmergencyNotification({
     ...(isValidEmail(user?.email) ? { senderEmail: user!.email! } : {}),
     subject: emailSubject,
     message: messageForContact(contact),
+    // Structured fields for the free Worker/Brevo path: template ID +
+    // capped note + allowlisted symptoms only, never free-form
+    // subject/message (the Worker builds the email server-side).
+    worker: {
+      templateId: (['panic', 'anxiety', 'low'].includes(activeTemplate.id)
+        ? activeTemplate.id
+        : 'panic') as 'panic' | 'anxiety' | 'low',
+      lang: language,
+      note: noteCustomized
+        ? note
+        : contact.message?.trim()
+          ? contact.message
+          : undefined,
+      symptoms,
+      includeLocation,
+      location: includeLocation ? location : null,
+    },
   });
 
   // Signed-in only: the free Worker/Brevo path needs the ID token and
@@ -1121,8 +1138,8 @@ export function EmergencyNotification({
               {workerEmailConfigured && user ? (
                 <p className="text-[13px] leading-relaxed text-mist-300">
                   {tr(
-                    'Auto email sends through the free Brevo email service via a small secure server — no email app opens and no activation is needed. It is only shown as sent when Brevo confirms. If it cannot be confirmed, use WhatsApp, SMS, Call, or Email app instead.',
-                    'স্বয়ংক্রিয় ইমেইল একটি ছোট নিরাপদ সার্ভারের মাধ্যমে ফ্রি Brevo ইমেইল সেবা দিয়ে পাঠানো হয় — কোনো ইমেইল অ্যাপ খোলে না এবং সক্রিয়করণের দরকার নেই। Brevo নিশ্চিত করলেই কেবল পাঠানো হয়েছে বলে দেখানো হয়। নিশ্চিত না হলে WhatsApp, SMS, কল বা ইমেইল অ্যাপ ব্যবহার করুন।',
+                    'Auto email sends through Cloudflare and the free Brevo email service, which process the recipient address and message — no email app opens. It is only shown as sent when Brevo confirms it accepted the email. If it cannot be confirmed, use WhatsApp, SMS, Call, or Email app instead.',
+                    'স্বয়ংক্রিয় ইমেইল Cloudflare ও ফ্রি Brevo ইমেইল সেবার মাধ্যমে পাঠানো হয়, যারা প্রাপকের ঠিকানা ও বার্তা প্রক্রিয়া করে — কোনো ইমেইল অ্যাপ খোলে না। Brevo ইমেইলটি গ্রহণ করেছে নিশ্চিত করলেই কেবল পাঠানো হয়েছে বলে দেখানো হয়। নিশ্চিত না হলে WhatsApp, SMS, কল বা ইমেইল অ্যাপ ব্যবহার করুন।',
                   )}
                 </p>
               ) : emailJsConfigured ? (
