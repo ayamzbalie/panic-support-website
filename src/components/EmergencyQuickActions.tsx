@@ -132,6 +132,7 @@ export function EmergencyQuickActions({
             'আমার এখন সহায়তা দরকার',
           ),
           message,
+          worker: { templateId: 'quick' as const, lang: language },
         }),
         getIdToken ? { getIdToken } : undefined,
       );
