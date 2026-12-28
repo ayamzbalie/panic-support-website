@@ -49,7 +49,7 @@ visual change.
 
 `--space-*` names the 0.25rem steps components already use through
 Tailwind's `p-*`/`gap-*` utilities, for CSS and `var()` use
-(e.g. `p-(--space-5)`, `px-(--space-3-5)`):
+(Tailwind's `p-5`/`px-3.5` utilities already resolve through the same 0.25rem scale):
 
 | Token | Value | Token | Value |
 | --- | --- | --- | --- |
@@ -59,8 +59,9 @@ Tailwind's `p-*`/`gap-*` utilities, for CSS and `var()` use
 | `--space-2-5` | `0.625rem` | `--space-6` | `1.5rem` |
 | `--space-3` | `0.75rem` | `--space-8` / `--space-10` | `2rem` / `2.5rem` |
 
-Input padding is `var(--space-3) var(--space-3-5)`; card padding is
-`--space-5`; primary-button padding is `--space-3` × `--space-5`.
+Input padding is `var(--space-3) var(--space-3-5)`; card padding uses
+the semantic alias `--spacing-card` (`p-card`, 1.25rem = `--space-5`);
+panel padding `--spacing-panel` (`p-panel`, 1rem).
 
 ## Motion and easing
 

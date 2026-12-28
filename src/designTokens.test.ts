@@ -94,12 +94,13 @@ describe('design tokens (#192)', () => {
 
   it('migrates cards, buttons, dock and inputs to the tokens', () => {
     // Cards / panels / buttons in ui.tsx
-    expect(ui).toContain('card-surface rounded-card p-(--space-5)');
+    expect(ui).toContain('card-surface rounded-card p-card');
+    expect(css).toContain('--spacing-card: 1.25rem;');
     // No shadow-card utility: Tailwind inlines the day value into it,
     // which would override the per-theme .card-surface shadow.
     expect(ui).not.toContain('shadow-card');
     expect(ui).toContain('rounded-pill');
-    expect(ui).toContain('duration-(--motion-fast) ease-calm');
+    expect(ui).toContain('duration-150 ease-calm');
     expect(ui).toContain('rounded-panel');
     expect(ui).not.toContain('rounded-3xl');
     // Dock in TabBar.tsx keeps the card shadow it already rendered with.

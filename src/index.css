@@ -64,6 +64,9 @@
      --shadow-card/--shadow-float alongside --card-shadow/--dock-shadow. */
   --shadow-card: 0 8px 28px rgba(36, 56, 43, 0.07);
   --shadow-float: 0 12px 36px rgba(36, 56, 43, 0.11);
+  /* Semantic spacing aliases on the same scale (p-card = p-5). */
+  --spacing-card: 1.25rem;
+  --spacing-panel: 1rem;
 }
 
 /* Spacing/motion tokens are a runtime API, so they live in a static
