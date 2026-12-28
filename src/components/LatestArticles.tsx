@@ -10,7 +10,8 @@
  * Summaries are short excerpts derived faithfully from each article's
  * abstract only (never scraped full text). Results are cached locally
  * under the registered psw_latest_articles_v2 key for 12 hours.
- * Each card also offers an on-demand Bangla summary (বাংলা সংক্ষেপ)
+ * In Bangla UI mode each card also offers an on-demand Bangla
+ * summary (বাংলা সংক্ষেপ; hidden in English mode to avoid clutter)
  * generated from the abstract only via lib/learningAi, clearly
  * labelled as AI-generated, cached by article id under the registered
  * psw_latest_articles_bn_v1 key. The English summary, date, source,
@@ -426,7 +427,7 @@ export default function LatestArticles() {
                       )
                     )}
                   </p>
-                  {bn?.status === 'loading' && (
+                  {language === 'bn' && bn?.status === 'loading' && (
                     <p role="status" className="mt-2 text-sm text-mist-500">
                       {tr(
                         'Making the Bangla summary with a free AI model — this can take a little while…',
@@ -434,7 +435,7 @@ export default function LatestArticles() {
                       )}
                     </p>
                   )}
-                  {bn?.status === 'error' && (
+                  {language === 'bn' && bn?.status === 'error' && (
                     <p
                       role="alert"
                       className="mt-2 text-sm leading-relaxed text-mist-300"
@@ -445,7 +446,7 @@ export default function LatestArticles() {
                       )}
                     </p>
                   )}
-                  {bn?.status === 'done' && (
+                  {language === 'bn' && bn?.status === 'done' && (
                     <div className="mt-2 rounded-xl border border-night-700/80 bg-night-900/60 px-3 py-2.5">
                       <p className="text-sm leading-relaxed text-mist-300">
                         <span className="font-medium text-mist-100">
@@ -476,15 +477,17 @@ export default function LatestArticles() {
                     </div>
                   )}
                   <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1">
-                    <button
-                      type="button"
-                      onClick={() => void requestBnSummary(a)}
-                      disabled={bn?.status === 'loading'}
-                      className="inline-flex min-h-11 items-center text-sm font-medium text-glow-300 disabled:opacity-60"
-                      aria-label={`বাংলা সংক্ষেপ: ${a.title}`}
-                    >
-                      বাংলা সংক্ষেপ
-                    </button>
+                    {language === 'bn' && (
+                      <button
+                        type="button"
+                        onClick={() => void requestBnSummary(a)}
+                        disabled={bn?.status === 'loading'}
+                        className="inline-flex min-h-11 items-center text-sm font-medium text-glow-300 disabled:opacity-60"
+                        aria-label={`বাংলা সংক্ষেপ: ${a.title}`}
+                      >
+                        বাংলা সংক্ষেপ
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openReader(a.id)}
