@@ -618,6 +618,18 @@ export const LOCAL_STORES: readonly LocalStore[] = [
     clearOnLogout: false,
   },
   {
+    // Data-saver crisis mode preference (lib/dataSaver.ts, #388):
+    // device state, not user data. Kept across wipe/logout so a
+    // weak-connection device keeps its light crisis path; never
+    // exported or synced.
+    id: 'dataSaver',
+    kind: 'device-only',
+    key: () => 'psw_data_saver',
+    exportable: false,
+    clearOnWipe: false,
+    clearOnLogout: false,
+  },
+  {
     id: 'pinLock',
     kind: 'secret-never-export',
     key: () => 'psw_pin_lock',
