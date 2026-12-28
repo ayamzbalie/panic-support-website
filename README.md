@@ -22,6 +22,22 @@
 
 > **Safety note:** This app is a support tool, not medical advice, not a diagnosis, and not a replacement for professional treatment. If you are in crisis, please contact local emergency services or a trusted person. In Bangladesh: call **999** first in immediate danger (free, 24/7). To talk to someone, **Kaan Pete Roi 09612-119911** (daily 3pm–3am, not 24/7; your operator may charge its normal rate).
 
+## Screenshots
+
+Real screens from the [live app](https://anotherpanicattack.web.app/) in guest mode, captured 28 December 2026 with no personal data:
+
+![Panic Support guest dashboard showing the I need calm now button, mood check-in, and Today cards](docs/screenshots/dashboard.jpg)
+
+*Dashboard — guest home with one-tap calm help, mood check-in, and today's cards.*
+
+![Panic Mode calm space showing 999 emergency and Kaan Pete Roi helpline entries with calm tool options](docs/screenshots/panic-mode.jpg)
+
+*Panic Mode — 999 first, helplines, and calm tools for the panic moment.*
+
+![Practice Studio guided meditations with a calm breathing transcript open beside the audio controls](docs/screenshots/practice-studio.jpg)
+
+*Practice Studio — guided meditation audio with a synced transcript.*
+
 ## Why this exists
 
 Panic attacks are terrifying, and in that moment a complicated app is useless. Panic Support is built to be opened with shaking hands: one tap to a calm space, slow breathing guidance, grounding steps, and gentle tools that never punish, score, or rush you. It is free, works in English and Bangla, and is developed in the open so anyone can improve it.
