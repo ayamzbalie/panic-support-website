@@ -3,31 +3,42 @@ export const DEFAULT_ALLOWED_ORIGINS: string[];
 export const LIMITS: {
   maxContactIds: number;
   maxContactIdLength: number;
-  maxSubjectLength: number;
-  maxMessageLength: number;
+  maxNoteLength: number;
   maxSenderNameLength: number;
+  maxSymptoms: number;
   hourlySendsPerUser: number;
   dailySendsPerUser: number;
+  dailySendsPerRecipient: number;
+  dailySendsGlobal: number;
 };
+export const TEMPLATES: Record<
+  string,
+  { subject: { en: string; bn: string }; body: { en: string; bn: string } }
+>;
+export const ALLOWED_SYMPTOMS: string[];
+export function sha256Hex(value: string): Promise<string>;
 export function allowedOrigins(env?: Record<string, unknown>): string[];
 export function corsHeaders(
   origin: string | null,
   env?: Record<string, unknown>,
 ): Record<string, string> | null;
+export interface WorkerEmailValue {
+  contactIds: string[];
+  templateId: string;
+  lang: 'en' | 'bn';
+  note?: string;
+  symptoms: string[];
+  location?: { latitude: number; longitude: number };
+  senderName?: string;
+  idempotencyKey: string;
+}
 export function validateBody(
   body: unknown,
-):
-  | {
-      ok: true;
-      value: {
-        contactIds: string[];
-        subject: string;
-        message: string;
-        senderName?: string;
-        idempotencyKey: string;
-      };
-    }
-  | { ok: false; error: string };
+): { ok: true; value: WorkerEmailValue } | { ok: false; error: string };
+export function buildEmailText(value: WorkerEmailValue): {
+  subject: string;
+  text: string;
+};
 export function parseTrustedContactsDoc(
   doc: unknown,
 ): Array<{ id: string; name?: string; email?: string }>;
@@ -38,26 +49,42 @@ export function resolveRecipients(
   | { contactId: string; ok: true; email: string; name?: string }
   | { contactId: string; ok: false; error: string }
 >;
-export function rateLimitKeys(
-  uid: string,
-  now?: Date,
-): { hourly: string; daily: string };
-export function checkRateLimitAndIdempotency(
-  kv: {
-    get(key: string): Promise<string | null>;
-    put(
-      key: string,
-      value: string,
-      opts?: { expirationTtl?: number },
-    ): Promise<void>;
-  } | null,
+export type KvLike = {
+  get(key: string): Promise<string | null>;
+  put(
+    key: string,
+    value: string,
+    opts?: { expirationTtl?: number },
+  ): Promise<void>;
+};
+export function reserveSend(
+  kv: KvLike,
   uid: string,
   idempotencyKey: string,
   now?: Date,
 ): Promise<{
-  allowed: boolean;
-  kvBound: boolean;
-  error?: string;
-  idemKey?: string;
+  state: 'reserved' | 'duplicate' | 'in_progress' | 'rate_limited';
+  idemKey?: string | null;
   duplicateResults?: unknown[];
 }>;
+export function reserveRecipient(
+  kv: KvLike,
+  email: string,
+  now?: Date,
+): Promise<boolean>;
+export function completeSend(
+  kv: KvLike | null,
+  idemKey: string | null | undefined,
+  results: unknown[],
+): Promise<void>;
+export function isVerifiedPayload(payload: unknown): boolean;
+export function verifyFirebaseIdToken(
+  token: string,
+  projectId: string,
+  opts?: { fetchFn?: typeof fetch; nowSeconds?: number },
+): Promise<{ uid: string; email?: string } | null>;
+export function handleRequest(
+  request: Request,
+  env?: Record<string, unknown>,
+  deps?: { fetchFn?: typeof fetch },
+): Promise<Response>;
