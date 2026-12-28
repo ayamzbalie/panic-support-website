@@ -477,8 +477,10 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
         }),
       )
       .mockImplementationOnce(
-        (_url: string, init?: RequestInit) =>
-          new Promise<Response>((_resolve, reject) => {
+        (...args: unknown[]) =>
+          new Promise<Response>((resolve, reject) => {
+            void resolve;
+            const init = args[1] as RequestInit | undefined;
             init?.signal?.addEventListener('abort', () =>
               reject(new DOMException('Aborted', 'AbortError')),
             );
