@@ -331,7 +331,7 @@ export default function TabBar({
 
       <nav
         aria-label={tr('Mobile navigation', 'মোবাইল নেভিগেশন')}
-        className={`fixed inset-x-3 z-40 lg:hidden ${compact ? 'bottom-2 [@media(max-height:600px)]:hidden' : 'bottom-3'}`}
+        className={`mobile-tabbar fixed inset-x-3 z-40 lg:hidden ${compact ? 'bottom-2 [@media(max-height:600px)]:hidden' : 'bottom-3'}`}
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
         <div className={`mx-auto max-w-5xl card-surface rounded-dock shadow-card px-(--space-1-5) ${compact ? 'py-0' : 'py-(--space-1-5)'}`}>

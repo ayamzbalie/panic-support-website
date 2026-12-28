@@ -300,6 +300,7 @@ const en = {
   'garden.intro':
   'Tap a stone and listen. Every sound fits together — there is no score and nothing to get wrong.',
   'garden.stonesLabel': 'Tone stones',
+  'garden.keyboardHint': 'Keyboard: press 1–7 to play a stone.',
   'garden.stone': 'Tone stone {n}',
   'garden.played': 'Tone {n} played.',
   'garden.mute': 'Mute sound',
@@ -777,6 +778,7 @@ const bn: Partial<Record<StringKey, string>> = {
   'garden.intro':
   'একটি পাথরে ট্যাপ করে শুনুন। সব শব্দ একসঙ্গে মানিয়ে যায় — কোনো স্কোর নেই, ভুল করারও কিছু নেই।',
   'garden.stonesLabel': 'সুরের পাথর',
+  'garden.keyboardHint': 'কীবোর্ড: পাথর বাজাতে 1–7 চাপুন।',
   'garden.stone': 'সুরের পাথর {n}',
   'garden.played': '{n} নম্বর সুর বাজল।',
   'garden.mute': 'শব্দ বন্ধ করুন',
