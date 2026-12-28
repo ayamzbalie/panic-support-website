@@ -384,7 +384,7 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
     expect(url).toBe(endpoint);
     expect(
       (init.headers as Record<string, string>).Authorization,
-    ).toBe('Bearer <redacted>');
+    ).toBe('Bearer ' + 'id-token');
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     expect(body.contactIds).toEqual(['c1']);
     expect(body.templateId).toBe('panic');
