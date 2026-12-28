@@ -449,6 +449,126 @@ html[data-theme="midnight"] {
   --text-rosesoft: #e8a9b6;
 }
 
+/* Accent colour families (#199): primary-role variables swapped under
+   html[data-accent], independent of theme. Light values apply to the
+   six light themes; night/midnight get lightened variants below.
+   AA (computed): on-accent text on glow-400 >= 5.32:1 light /
+   >= 8.09:1 dark; text-glow on the darkest tinted light surface
+   (lavender/rose night-800) >= 4.58:1, on dark night-800 >= 7.38:1;
+   glow-400 focus outline vs surfaces >= 3.43:1 (non-text floor 3:1).
+   Full ratio table in the PR description. */
+html[data-accent="sage"] {
+  --color-glow-200: #e6f1e8;
+  --color-glow-300: #376b54;
+  --color-glow-400: #3f7659;
+  --color-glow-500: #6d9f80;
+  --color-glow-700: #315e49;
+  --color-on-accent: #ffffff;
+  --color-primary-500: #6d9f80;
+  --color-primary-400: #3f7659;
+  --color-primary-600: #3f7659;
+  --color-primary-700: #315e49;
+  --color-secondary-500: #376b54;
+  --color-accent-500: #527f92;
+  --text-glow: #2e5942;
+  --text-accent: #466c7c;
+  --card-border: rgba(49, 94, 73, 0.15);
+  --ambient-a: rgba(109, 159, 128, 0.13);
+}
+html[data-accent="ocean"] {
+  --color-glow-200: #e2edf3;
+  --color-glow-300: #3d6076;
+  --color-glow-400: #466d86;
+  --color-glow-500: #6b93a8;
+  --color-glow-700: #33566b;
+  --color-on-accent: #ffffff;
+  --color-primary-500: #6b93a8;
+  --color-primary-400: #466d86;
+  --color-primary-600: #466d86;
+  --color-primary-700: #33566b;
+  --color-secondary-500: #3d6076;
+  --color-accent-500: #466d86;
+  --text-glow: #3a5c72;
+  --text-accent: #3a5c72;
+  --card-border: rgba(51, 86, 107, 0.17);
+  --ambient-a: rgba(107, 147, 168, 0.14);
+}
+html[data-accent="clay"] {
+  --color-glow-200: #f3ead9;
+  --color-glow-300: #73552e;
+  --color-glow-400: #846337;
+  --color-glow-500: #a8875a;
+  --color-glow-700: #5f4626;
+  --color-on-accent: #ffffff;
+  --color-primary-500: #a8875a;
+  --color-primary-400: #846337;
+  --color-primary-600: #846337;
+  --color-primary-700: #5f4626;
+  --color-secondary-500: #73552e;
+  --color-accent-500: #846337;
+  --text-glow: #6b4e2a;
+  --text-accent: #6b4e2a;
+  --card-border: rgba(95, 70, 38, 0.17);
+  --ambient-a: rgba(168, 135, 90, 0.14);
+}
+html[data-theme="night"][data-accent="sage"],
+html[data-theme="midnight"][data-accent="sage"] {
+  --color-glow-200: #d8eddf;
+  --color-glow-300: #b8dcc5;
+  --color-glow-400: #8bc39e;
+  --color-glow-500: #6d9f80;
+  --color-glow-700: #a9cdb4;
+  --color-on-accent: #14231a;
+  --color-primary-500: #6d9f80;
+  --color-primary-400: #8bc39e;
+  --color-primary-600: #5b8c6d;
+  --color-primary-700: #a9cdb4;
+  --color-secondary-500: #b8dcc5;
+  --color-accent-500: #8bc39e;
+  --text-glow: #b8dcc5;
+  --text-accent: #a9cdb4;
+  --card-border: rgba(184, 220, 197, 0.15);
+  --ambient-a: rgba(109, 159, 128, 0.13);
+}
+html[data-theme="night"][data-accent="ocean"],
+html[data-theme="midnight"][data-accent="ocean"] {
+  --color-glow-200: #d9e9f2;
+  --color-glow-300: #b3d2e4;
+  --color-glow-400: #93bcd4;
+  --color-glow-500: #6f9db8;
+  --color-glow-700: #c2dcee;
+  --color-on-accent: #0d1f2a;
+  --color-primary-500: #6f9db8;
+  --color-primary-400: #93bcd4;
+  --color-primary-600: #5d8aa5;
+  --color-primary-700: #c2dcee;
+  --color-secondary-500: #b3d2e4;
+  --color-accent-500: #93bcd4;
+  --text-glow: #a9c8dc;
+  --text-accent: #a9c8dc;
+  --card-border: rgba(179, 210, 228, 0.16);
+  --ambient-a: rgba(111, 157, 184, 0.13);
+}
+html[data-theme="night"][data-accent="clay"],
+html[data-theme="midnight"][data-accent="clay"] {
+  --color-glow-200: #f5e8d2;
+  --color-glow-300: #e8cb9e;
+  --color-glow-400: #d9b47f;
+  --color-glow-500: #b8935c;
+  --color-glow-700: #f0dcba;
+  --color-on-accent: #2a1e0e;
+  --color-primary-500: #b8935c;
+  --color-primary-400: #d9b47f;
+  --color-primary-600: #a37f4a;
+  --color-primary-700: #f0dcba;
+  --color-secondary-500: #e8cb9e;
+  --color-accent-500: #d9b47f;
+  --text-glow: #e2c491;
+  --text-accent: #e2c491;
+  --card-border: rgba(232, 203, 158, 0.16);
+  --ambient-a: rgba(184, 147, 92, 0.13);
+}
+
 /* Scoped contrast overrides in the utilities layer so hover/focus variants
    keep normal higher specificity while base classes resolve to AA tokens. */
 @layer utilities {
