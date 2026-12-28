@@ -7,12 +7,51 @@ import { useEffect, useRef, useState } from 'react';
 import { GhostButton, PrimaryButton } from './ui';
 import { useLanguage } from '../i18n/LanguageContext';
 
+// Three gentle wordings per sense (the original plus two variants added for
+// issue #173). Each run of the exercise rotates to the next wording, so
+// repeating it does not always show the exact same prompts. Wording stays
+// descriptive only — no medical claims and no diagnosing.
 const STEPS = [
-  { count: 5, sense: 'see', duration: 15, prompt: 'Notice 5 things you can see.', promptBn: 'দেখতে পাওয়া 5টি জিনিস লক্ষ করুন।' },
-  { count: 4, sense: 'feel', duration: 12, prompt: 'Notice 4 things you can feel.', promptBn: 'অনুভব করতে পারা 4টি জিনিস লক্ষ করুন।' },
-  { count: 3, sense: 'hear', duration: 12, prompt: 'Notice 3 sounds you can hear.', promptBn: 'শুনতে পাওয়া 3টি শব্দ লক্ষ করুন।' },
-  { count: 2, sense: 'smell', duration: 11, prompt: 'Notice 2 things you can smell, or fresh air.', promptBn: 'গন্ধ পাওয়া 2টি জিনিস, অথবা তাজা বাতাস লক্ষ করুন।' },
-  { count: 1, sense: 'taste', duration: 10, prompt: 'Notice 1 thing you can taste, or sip water.', promptBn: 'স্বাদ পাওয়া 1টি জিনিস লক্ষ করুন, অথবা পানি খান।' },
+  {
+    count: 5, sense: 'see', duration: 15,
+    prompts: [
+      { en: 'Notice 5 things you can see.', bn: 'দেখতে পাওয়া 5টি জিনিস লক্ষ করুন।' },
+      { en: 'Look around slowly. Notice the colours or shapes of 5 things you can see.', bn: 'ধীরে চারপাশে তাকান। দেখতে পাওয়া 5টি জিনিসের রং বা আকার লক্ষ করুন।' },
+      { en: 'Rest your eyes on 5 things you can see, some near and some farther away.', bn: 'কাছের ও দূরের মিলিয়ে, দেখতে পাওয়া 5টি জিনিসে একে একে চোখ রাখুন।' },
+    ],
+  },
+  {
+    count: 4, sense: 'feel', duration: 12,
+    prompts: [
+      { en: 'Notice 4 things you can feel.', bn: 'অনুভব করতে পারা 4টি জিনিস লক্ষ করুন।' },
+      { en: 'Notice 4 places where your body touches the chair, floor, or your clothing.', bn: 'চেয়ার, মেঝে বা পোশাকের সঙ্গে শরীরের স্পর্শ লাগছে এমন 4টি জায়গা লক্ষ করুন।' },
+      { en: 'Notice the temperature or texture of 4 things you can feel right now.', bn: 'এই মুহূর্তে অনুভব করতে পারা 4টি জিনিসের তাপমাত্রা বা স্পর্শের ধরন লক্ষ করুন।' },
+    ],
+  },
+  {
+    count: 3, sense: 'hear', duration: 12,
+    prompts: [
+      { en: 'Notice 3 sounds you can hear.', bn: 'শুনতে পাওয়া 3টি শব্দ লক্ষ করুন।' },
+      { en: 'Listen for 3 sounds, near or far. There is no need to judge them.', bn: 'কাছের বা দূরের 3টি শব্দ শুনুন। সেগুলো ভালো না খারাপ, তা বিচার করার দরকার নেই।' },
+      { en: 'Notice 3 layers of sound around you, one at a time.', bn: 'চারপাশের শব্দের 3টি স্তর একে একে লক্ষ করুন।' },
+    ],
+  },
+  {
+    count: 2, sense: 'smell', duration: 11,
+    prompts: [
+      { en: 'Notice 2 things you can smell, or fresh air.', bn: 'গন্ধ পাওয়া 2টি জিনিস, অথবা তাজা বাতাস লক্ষ করুন।' },
+      { en: 'Notice 2 scents around you, or simply the air as you breathe.', bn: 'চারপাশের 2টি গন্ধ লক্ষ করুন, অথবা শ্বাসের সঙ্গে আসা বাতাসটুকুই লক্ষ করুন।' },
+      { en: 'Breathe normally and notice 2 smells. If there are none, fresh air is enough.', bn: 'স্বাভাবিকভাবে শ্বাস নিন এবং 2টি গন্ধ লক্ষ করুন। গন্ধ না থাকলে তাজা বাতাসই যথেষ্ট।' },
+    ],
+  },
+  {
+    count: 1, sense: 'taste', duration: 10,
+    prompts: [
+      { en: 'Notice 1 thing you can taste, or sip water.', bn: 'স্বাদ পাওয়া 1টি জিনিস লক্ষ করুন, অথবা পানি খান।' },
+      { en: 'Notice 1 taste in your mouth right now, or take a small sip of water if it is nearby.', bn: 'এই মুহূর্তে মুখের 1টি স্বাদ লক্ষ করুন, অথবা কাছে থাকলে অল্প পানি খান।' },
+      { en: 'Notice 1 taste, or the coolness of water or air in your mouth.', bn: '1টি স্বাদ লক্ষ করুন, অথবা মুখে পানি বা বাতাসের ঠান্ডা ভাবটা লক্ষ করুন।' },
+    ],
+  },
 ] as const;
 
 type Status = 'ready' | 'running' | 'paused' | 'finished';
@@ -28,6 +67,8 @@ export default function TimedGroundingExercise({
   const { tr } = useLanguage();
   const [status, setStatus] = useState<Status>('ready');
   const [remaining, setRemaining] = useState(60);
+  const [variant, setVariant] = useState(0);
+  const hasStarted = useRef(false);
   const deadline = useRef<number | null>(null);
   const finishedFired = useRef(false);
 
@@ -52,6 +93,9 @@ export default function TimedGroundingExercise({
   }, [status]);
 
   const start = () => {
+    // Rotate to the next prompt wording on every repeat run.
+    if (hasStarted.current) setVariant((v) => (v + 1) % STEPS[0].prompts.length);
+    hasStarted.current = true;
     finishedFired.current = false;
     setRemaining(60);
     deadline.current = Date.now() + 60_000;
@@ -67,6 +111,7 @@ export default function TimedGroundingExercise({
   let acc = 0;
   const found = STEPS.findIndex((s) => (acc += s.duration) > elapsed);
   const step = STEPS[found === -1 ? STEPS.length - 1 : found];
+  const prompt = step.prompts[variant % step.prompts.length];
   const clock = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
 
   return (
@@ -80,7 +125,7 @@ export default function TimedGroundingExercise({
           ? tr('Grounding exercise finished. Well done.', 'গ্রাউন্ডিং অনুশীলন শেষ হয়েছে। খুব ভালো।')
           : status === 'ready'
             ? ''
-            : tr(`${step.count} things you can ${step.sense}. ${step.prompt}`, step.promptBn)}
+            : tr(`${step.count} things you can ${step.sense}. ${prompt.en}`, prompt.bn)}
       </span>
       {status === 'ready' && (
         <PrimaryButton onClick={start}>{tr('Start 60-second exercise', '60-সেকেন্ডের অনুশীলন শুরু করুন')}</PrimaryButton>
@@ -89,7 +134,7 @@ export default function TimedGroundingExercise({
         <>
           <p aria-hidden="true" className="mb-1 font-mono text-3xl text-glow-300">{clock}</p>
           <p className="mb-4 leading-relaxed text-mist-100">
-            {step.count} — {tr(step.prompt, step.promptBn)}
+            {step.count} — {tr(prompt.en, prompt.bn)}
           </p>
           <div className="flex gap-2">
             {status === 'running'
