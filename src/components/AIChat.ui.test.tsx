@@ -311,6 +311,29 @@ describe('AIChat transcript and model selector', () => {
     ).toBeInTheDocument();
   });
 
+  it('keeps the composer safe-area padded with textarea and send in one row (#139)', () => {
+    render(<AIChat onSettings={() => undefined} onEmergency={() => undefined} />);
+    const textarea = screen.getByLabelText('Chat message');
+    const send = screen.getByRole('button', { name: 'Send' });
+    // Textarea and send share the composer row, so fixed chrome cannot
+    // cover one without the other; the row wrapper carries the
+    // safe-area bottom padding.
+    const row = textarea.parentElement;
+    expect(row).not.toBeNull();
+    expect(row?.contains(send)).toBe(true);
+    expect(row?.className).toContain('items-end');
+    const wrapper = row?.parentElement;
+    expect(wrapper?.className).toContain(
+      'pb-[max(0.25rem,env(safe-area-inset-bottom))]',
+    );
+    // Panic help stays one tap away directly above the composer.
+    const bar = screen.getByTestId('panic-shortcut-bar');
+    expect(within(bar).getByRole('link', { name: /Call 999/ })).toHaveAttribute(
+      'href',
+      'tel:999',
+    );
+  });
+
   it('offers call/message for the saved trusted contact without showing the number', async () => {
     localStorage.setItem(
       'psw_trusted_contacts_u1',
