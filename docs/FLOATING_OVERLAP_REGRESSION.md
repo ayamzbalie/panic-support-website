@@ -30,6 +30,17 @@ control, safe-area insets are respected, and panic help stays one tap away.
   textarea / voice-replies / send, wrapper bottom padding
   `pb-[max(0.25rem,env(safe-area-inset-bottom))]`. The panic shortcut bar
   sits directly above it with a one-tap `tel:999` "Call 999" link.
+- Routine reminder banner (`src/App.tsx`): fixed above the tab bar at
+  `bottom-[calc(5.5rem+env(safe-area-inset-bottom))]` on mobile
+  (`lg:bottom-6 lg:right-6` desktop card).
+- SW update prompt (`src/pwa/registerServiceWorker.ts`): base
+  `bottom: calc(env(safe-area-inset-bottom) + 96px)`; when the chat
+  composer is on screen it anchors 224px up (above composer + panic bar
+  + compact tab bar), and it hides entirely while any textarea/input is
+  focused (keyboard open), returning on blur.
+- Footer (`src/components/AppFooter.tsx`): bottom padding
+  `calc(7rem + env(safe-area-inset-bottom))` below `lg` so footer links
+  clear the tab bar and home indicator; `lg:pb-10` on desktop.
 - Keyboard focus stays clear of sticky/fixed chrome: `src/index.css` gives
   focusable elements `scroll-margin-top: 4.5rem` and
   `scroll-margin-bottom: 7rem`.
@@ -89,6 +100,14 @@ evidence alone. Record date, device/browser, and EN/BN for each pass.
       Call 999 is reachable in one tap without scrolling (header on
       mobile, sidebar on desktop, panic bar in Chat). Do not actually
       place a 999 call while testing — verify the link target only.
+- [ ] Routine reminder banner (when due) sits above the tab bar, its
+      Taken/Done, Snooze and Dismiss buttons tappable, safe-area clear.
+- [ ] SW update prompt never covers the chat composer or panic bar:
+      on Chat it anchors above both; focusing the composer (keyboard
+      open) hides it; blur brings it back. Refresh/Later still tappable
+      on non-chat screens.
+- [ ] Footer links (About/GitHub/Portfolio/credit) fully tappable at
+      scroll end, clear of tab bar + home indicator.
 - [ ] More sheet opens above the tab bar, all items tappable, Escape /
       backdrop / select closes it and focus returns to More.
 - [ ] Keyboard-only: Tab through each screen; focused control is never

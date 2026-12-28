@@ -110,6 +110,12 @@ color:var(--color-on-accent,#fff)}
 border:1px solid var(--color-glow-400,#3f7659)}
 @media(max-width:480px){.psw-sw-update{flex-direction:column;align-items:stretch}
 .psw-sw-update__actions{justify-content:flex-end}}
+/* #139: never cover the chat composer / panic bar. When the chat
+   composer is on screen, anchor the prompt well above composer +
+   panic bar + compact tab bar; while any text field is focused
+   (keyboard open) hide it entirely — it returns on blur. */
+body:has(textarea[aria-label="Chat message"],textarea[aria-label="চ্যাট বার্তা"]) .psw-sw-update{bottom:calc(env(safe-area-inset-bottom,0px) + 224px)}
+body:has(textarea:focus,input:focus) .psw-sw-update{display:none}
 `;
 
 export async function registerServiceWorker(

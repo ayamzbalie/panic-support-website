@@ -200,4 +200,18 @@ describe('service worker update prompt', () => {
     expect(result).toBeNull();
     expect(prompt()).toBeNull();
   });
+  it('anchors above the chat composer and hides while typing (#139)', async () => {
+    const { installUpdate } = await setup();
+    installUpdate();
+    const css = document.getElementById('psw-sw-update-style')?.textContent ?? '';
+    // Raised clear of composer + panic bar when chat is on screen…
+    expect(css).toContain('textarea[aria-label="Chat message"]');
+    expect(css).toContain('224px');
+    // …and suppressed entirely while a text field is focused.
+    expect(css).toContain('body:has(textarea:focus,input:focus)');
+    expect(css).toContain('display:none');
+    // Base position still respects the safe-area inset.
+    expect(css).toContain('env(safe-area-inset-bottom,0px) + 96px');
+  });
+
 });

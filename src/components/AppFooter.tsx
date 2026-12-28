@@ -10,7 +10,7 @@ export default function AppFooter({ className = '' }: { className?: string }) {
     'inline-flex min-h-11 items-center px-2 text-mist-500 hover:text-glow-300 text-center text-[13px] font-medium leading-snug underline-offset-4 transition hover:underline sm:text-sm';
   return (
     <footer
-      className={`border-night-700/50 mx-auto w-full max-w-7xl border-t px-4 pb-28 pt-6 text-center lg:pb-10 2xl:max-w-[96rem] ${className}`}
+      className={`border-night-700/50 mx-auto w-full max-w-7xl border-t px-4 pb-[calc(7rem+env(safe-area-inset-bottom))] pt-6 text-center lg:pb-10 2xl:max-w-[96rem] ${className}`}
     >
       <nav aria-label={t('footer.navLabel')} className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 px-1 sm:gap-x-5">
         <a href="/about" className={linkClass}>
