@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LatestArticles from './LatestArticles';
 import { LanguageProvider } from '../i18n/LanguageContext';
@@ -162,44 +162,62 @@ describe('LatestArticles (#384)', () => {
     expect(screen.queryByRole('link', { name: /Original article/i })).toBeNull();
   });
 
-  it('makes a per-card Bangla summary with AI disclosure, keeps date/source/original, and caches by article id (#129)', async () => {
+  it('auto-loads Bangla summaries sequentially in Bangla mode, with AI disclosure, and caches by article id (#129)', async () => {
     localStorage.setItem('psw_language', 'bn');
     stubArticlesFetch();
-    runLearningAiMock.mockResolvedValue({
-      text: 'গবেষণায় দেখা গেছে, কাঠামোবদ্ধ থেরাপি প্যানিকের তীব্রতা কমিয়েছে।',
-      model: { label: 'Test Model' },
-      attempts: [],
-      usedOffline: false,
-      truncatedInput: false,
-    } as Awaited<ReturnType<typeof runLearningAi>>);
+    let active = 0;
+    let maxActive = 0;
+    runLearningAiMock.mockImplementation(async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active -= 1;
+      return {
+        text: 'গবেষণায় দেখা গেছে, কাঠামোবদ্ধ থেরাপি প্যানিকের তীব্রতা কমিয়েছে।',
+        model: { label: 'Test Model' },
+        attempts: [],
+        usedOffline: false,
+        truncatedInput: false,
+      } as Awaited<ReturnType<typeof runLearningAi>>;
+    });
 
     const { unmount } = renderLatest();
-    const bnButtons = await screen.findAllByRole('button', {
-      name: /বাংলা সংক্ষেপ:/,
-    });
-    expect(bnButtons.length).toBeGreaterThan(0);
-    fireEvent.click(bnButtons[0]);
 
+    // No button needed: summaries load on their own in Bangla mode.
     expect(
-      await screen.findByText(/গবেষণায় দেখা গেছে, কাঠামোবদ্ধ থেরাপি/),
-    ).toBeTruthy();
+      (await screen.findAllByText(/গবেষণায় দেখা গেছে, কাঠামোবদ্ধ থেরাপি/))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.queryByRole('button', { name: /বাংলা সংক্ষেপ:/ }),
+    ).toBeNull();
+    // Every displayed card gets one, one at a time.
+    await waitFor(() =>
+      expect(
+        screen.getAllByText(/গবেষণায় দেখা গেছে, কাঠামোবদ্ধ থেরাপি/).length,
+      ).toBe(
+        screen.getAllByRole('link', { name: /মূল প্রবন্ধটি পড়ুন/ }).length,
+      ),
+    );
+    expect(runLearningAiMock.mock.calls.length).toBeGreaterThan(1);
+    expect(maxActive).toBe(1);
     // AI disclosure, with the model named.
-    expect(screen.getByText(/AI-তৈরি/)).toBeTruthy();
-    expect(screen.getByText(/Test Model/)).toBeTruthy();
+    expect(screen.getAllByText(/AI-তৈরি/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Test Model/).length).toBeGreaterThan(0);
     expect(
-      screen.getByText(/ব্যক্তিগত চিকিৎসা পরামর্শ ভাববেন না/),
-    ).toBeTruthy();
-    // Date, source journal and the original link stay visible.
-    expect(screen.getAllByText(/Journal of Anxiety Disorders/).length).toBeGreaterThan(0);
+      screen.getAllByText(/ব্যক্তিগত চিকিৎসা পরামর্শ ভাববেন না/).length,
+    ).toBeGreaterThan(0);
+    // Date/source journal, original link and English summary stay visible.
+    expect(
+      screen.getAllByText(/Journal of Anxiety Disorders/).length,
+    ).toBeGreaterThan(0);
     expect(
       screen.getAllByRole('link', { name: /মূল প্রবন্ধটি পড়ুন/ }).length,
     ).toBeGreaterThan(0);
-    // English summary is still there beside the Bangla one.
     expect(
       screen.getAllByText(/panic severity over 12 weeks/).length,
     ).toBeGreaterThan(0);
     // Reuses the learningAi BN summary path, abstract only.
-    expect(runLearningAiMock).toHaveBeenCalledTimes(1);
     expect(runLearningAiMock.mock.calls[0][0]).toMatchObject({
       kind: 'summary',
       outputLang: 'bn',
@@ -207,21 +225,26 @@ describe('LatestArticles (#384)', () => {
     expect(runLearningAiMock.mock.calls[0][0].sourceText).toContain(
       'Panic disorder affects daily functioning',
     );
-    // Cached by article id.
+    // Cached by article id, one entry per summarised article.
     const cached = JSON.parse(
       localStorage.getItem('psw_latest_articles_bn_v1') ?? '{}',
     ) as Record<string, { text: string }>;
+    expect(Object.keys(cached).length).toBe(
+      runLearningAiMock.mock.calls.length,
+    );
     expect(Object.values(cached).map((e) => e.text)).toContain(
       'গবেষণায় দেখা গেছে, কাঠামোবদ্ধ থেরাপি প্যানিকের তীব্রতা কমিয়েছে।',
     );
 
-    // A fresh mount shows the cached summary without another AI call.
+    // A fresh mount shows cached summaries without new AI calls.
+    const callsBefore = runLearningAiMock.mock.calls.length;
     unmount();
     renderLatest();
     expect(
-      await screen.findByText(/গবেষণায় দেখা গেছে, কাঠামোবদ্ধ থেরাপি/),
-    ).toBeTruthy();
-    expect(runLearningAiMock).toHaveBeenCalledTimes(1);
+      (await screen.findAllByText(/গবেষণায় দেখা গেছে, কাঠামোবদ্ধ থেরাপি/))
+        .length,
+    ).toBe(callsBefore);
+    expect(runLearningAiMock.mock.calls.length).toBe(callsBefore);
   });
 
   it('shows an honest error and keeps the English summary + original when Bangla AI fails (#129)', async () => {
@@ -236,15 +259,11 @@ describe('LatestArticles (#384)', () => {
     } as Awaited<ReturnType<typeof runLearningAi>>);
 
     renderLatest();
-    const bnButtons = await screen.findAllByRole('button', {
-      name: /বাংলা সংক্ষেপ:/,
-    });
-    fireEvent.click(bnButtons[0]);
 
     expect(
-      await screen.findByText(/বাংলা সংক্ষেপ এখন তৈরি করা যায়নি/),
-    ).toBeTruthy();
-    expect(screen.getByText(/কিছু তৈরি করা হয়নি/)).toBeTruthy();
+      (await screen.findAllByText(/বাংলা সংক্ষেপ এখন তৈরি করা যায়নি/)).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText(/কিছু তৈরি করা হয়নি/).length).toBeGreaterThan(0);
     // English fallback and original link remain; nothing cached.
     expect(
       screen.getAllByText(/panic severity over 12 weeks/).length,
@@ -255,7 +274,7 @@ describe('LatestArticles (#384)', () => {
     expect(localStorage.getItem('psw_latest_articles_bn_v1')).toBeNull();
   });
 
-  it('hides the Bangla summary button in English UI mode (#129)', async () => {
+  it('makes no Bangla AI calls in English UI mode (#129)', async () => {
     stubArticlesFetch();
     renderLatest();
     expect(
@@ -266,6 +285,7 @@ describe('LatestArticles (#384)', () => {
     expect(
       screen.queryByRole('button', { name: /বাংলা সংক্ষেপ:/ }),
     ).toBeNull();
+    expect(screen.queryByText(/বাংলা সংক্ষেপ \(AI\)/)).toBeNull();
     expect(runLearningAiMock).not.toHaveBeenCalled();
   });
 });

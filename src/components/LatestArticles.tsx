@@ -10,8 +10,9 @@
  * Summaries are short excerpts derived faithfully from each article's
  * abstract only (never scraped full text). Results are cached locally
  * under the registered psw_latest_articles_v2 key for 12 hours.
- * In Bangla UI mode each card also offers an on-demand Bangla
- * summary (বাংলা সংক্ষেপ; hidden in English mode to avoid clutter)
+ * In Bangla UI mode each card auto-loads a Bangla summary
+ * (বাংলা সংক্ষেপ), one article at a time; English mode makes no
+ * AI calls and stays uncluttered.
  * generated from the abstract only via lib/learningAi, clearly
  * labelled as AI-generated, cached by article id under the registered
  * psw_latest_articles_bn_v1 key. The English summary, date, source,
@@ -136,6 +137,7 @@ export default function LatestArticles() {
     ),
   );
   const bnControllersRef = useRef(new Map<string, AbortController>());
+  const bnAttemptedRef = useRef(new Set<string>());
   const sectionRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -147,7 +149,8 @@ export default function LatestArticles() {
   }, []);
 
   const requestBnSummary = async (article: IntegrityArticle) => {
-    if (bnSummaries[article.id]?.status === 'loading') return;
+    if (bnAttemptedRef.current.has(article.id)) return;
+    bnAttemptedRef.current.add(article.id);
     const sourceText = (article.abstract || article.summary || '').trim();
     if (!sourceText) {
       setBnSummaries((prev) => ({
@@ -203,6 +206,26 @@ export default function LatestArticles() {
       bnControllersRef.current.delete(article.id);
     }
   };
+
+  // Bangla mode: auto-load each card's Bangla summary sequentially
+  // (concurrency 1, cached articles skipped, failures not retried
+  // until the next visit). English mode makes no AI calls.
+  useEffect(() => {
+    if (language !== 'bn' || status !== 'ready' || !articles) return;
+    let cancelled = false;
+    void (async () => {
+      for (const article of articles) {
+        if (cancelled) break;
+        if (readBnCache()[article.id]) continue;
+        await requestBnSummary(article);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // requestBnSummary is stable in effect via refs/state setters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [language, status, articles]);
 
   const openReader = (id: string) => {
     setReadingId(id);
@@ -441,8 +464,8 @@ export default function LatestArticles() {
                       className="mt-2 text-sm leading-relaxed text-mist-300"
                     >
                       {tr(
-                        'The Bangla summary could not be made right now (you may be offline, or the free AI models have hit their limit). Nothing was generated — the English summary above and the original article below still work. Tap বাংলা সংক্ষেপ to try again.',
-                        'বাংলা সংক্ষেপ এখন তৈরি করা যায়নি (আপনি অফলাইনে থাকতে পারেন, বা ফ্রি AI মডেলগুলো সীমায় পৌঁছেছে)। কিছু তৈরি করা হয়নি — ওপরের ইংরেজি সংক্ষেপ আর নিচের মূল প্রবন্ধ এখনও কাজ করছে। আবার চেষ্টা করতে বাংলা সংক্ষেপ ট্যাপ করুন।',
+                        'The Bangla summary could not be made right now (you may be offline, or the free AI models have hit their limit). Nothing was generated — the English summary above and the original article below still work. It will try again on your next visit.',
+                        'বাংলা সংক্ষেপ এখন তৈরি করা যায়নি (আপনি অফলাইনে থাকতে পারেন, বা ফ্রি AI মডেলগুলো সীমায় পৌঁছেছে)। কিছু তৈরি করা হয়নি — ওপরের ইংরেজি সংক্ষেপ আর নিচের মূল প্রবন্ধ এখনও কাজ করছে। পরের বার এলে আবার চেষ্টা করা হবে।',
                       )}
                     </p>
                   )}
@@ -477,17 +500,6 @@ export default function LatestArticles() {
                     </div>
                   )}
                   <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1">
-                    {language === 'bn' && (
-                      <button
-                        type="button"
-                        onClick={() => void requestBnSummary(a)}
-                        disabled={bn?.status === 'loading'}
-                        className="inline-flex min-h-11 items-center text-sm font-medium text-glow-300 disabled:opacity-60"
-                        aria-label={`বাংলা সংক্ষেপ: ${a.title}`}
-                      >
-                        বাংলা সংক্ষেপ
-                      </button>
-                    )}
                     <button
                       type="button"
                       onClick={() => openReader(a.id)}
