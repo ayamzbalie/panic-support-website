@@ -29,6 +29,89 @@ We expect everyone who participates to follow our [Code of Conduct](CODE_OF_COND
    branch protection does not enforce it yet. If your pull request
    predates CI and has no run, push an update to trigger the check.
 
+## Firestore Rules Tests
+
+Changes to `firestore.rules` must be checked with the emulator-based rules
+suite in `tests/firestore-rules.ts`. These tests are separate from
+`npm test`: the default Vitest suite never starts an emulator, so a green
+`npm test` alone does not verify a rules change.
+
+### Prerequisites
+
+- **Node.js 22** (the version CI uses) with npm. Check with `node --version`.
+- **A Java runtime, JDK 21 or newer**, on your `PATH`. The Firestore
+  emulator is a Java program; without Java it cannot start. Check with
+  `java -version`. JDK 25 is recommended: the pinned Firebase CLI
+  (15.39.0) already warns that Java versions below 25 are deprecated for
+  emulators, and a future CLI major will require 25.
+- **Network access for the first run.** The test command downloads the
+  pinned `firebase-tools@15.39.0` package via `npx` and the Firestore
+  emulator jar on first use; later runs reuse the local cache.
+- No Firebase account, login, API key, or `.env` file is needed. The suite
+  runs against the local emulator with the demo project
+  `demo-panic-support` only — a `demo-` project ID can never reach
+  production, so no real data or credentials are involved.
+
+### Run the tests
+
+From the repository root:
+
+```bash
+npm ci
+npm run test:rules
+```
+
+`npm run test:rules` is the exact command CI runs. It expands to:
+
+```bash
+npx -y firebase-tools@15.39.0 emulators:exec --only firestore --project demo-panic-support "vitest run --config vitest.rules.config.ts"
+```
+
+That starts the Firestore emulator on `127.0.0.1:8080` (configured in
+`firebase.json`, emulator UI disabled), runs `tests/firestore-rules.ts`
+under `vitest.rules.config.ts` against the current `firestore.rules`, and
+shuts the emulator down when the tests finish. You do not need to start or
+stop the emulator yourself, and you should not point the suite at a real
+Firebase project.
+
+### Common failures and fixes
+
+- **`java: command not found`, or "firebase-tools no longer supports Java
+  version before 21"** — install JDK 21 or newer (25 recommended) and make
+  sure `java -version` in the same terminal reports that version. On
+  Debian/Ubuntu, CI installs `default-jre-headless` when Java is missing;
+  locally, install a JDK 21/25 package if your distribution's default Java
+  is older, and select it with `update-alternatives --config java` or
+  `JAVA_HOME` if several versions are installed.
+- **Deprecation warning about Java below 25** — harmless with the pinned
+  CLI 15.39.0; the tests still run. Upgrade to JDK 25 to silence it and to
+  be ready for the next Firebase CLI major.
+- **`Port 8080 is not open` / `EADDRINUSE` / emulator fails to start
+  because the port is taken** — something else (often an emulator left
+  running from a previous session) is using `127.0.0.1:8080`. Stop that
+  process, then re-run `npm run test:rules`. Do not just change the port in
+  `firebase.json`: `tests/firestore-rules.ts` connects to port 8080
+  explicitly, so the two must stay in step.
+- **First run hangs or fails while downloading** — the first run fetches
+  `firebase-tools` and the emulator jar. Check your network/proxy, then
+  re-run; partial downloads are retried. Behind a restrictive proxy, allow
+  npm registry and Google storage downloads, or run the suite once on an
+  unrestricted connection so the cache is warm.
+- **`Could not find ... firestore.rules` or tests run against stale rules**
+  — run the command from the repository root (where `firebase.json` and
+  `firestore.rules` live), and make sure you edited the root
+  `firestore.rules`, not a copy elsewhere.
+- **Tests time out connecting to the emulator** — confirm nothing is
+  blocking loopback connections to `127.0.0.1:8080` (VPN/firewall rules can
+  do this), then re-run. A cold first run is slower because of the
+  downloads above.
+
+If you cannot run the suite locally (for example, no Java on your machine),
+say so in your pull request. The `Firestore rules tests` CI job runs the
+same `npm run test:rules` command on every pull request, so the result is
+still checked before merge — but a local run is strongly preferred for
+rules changes, since CI feedback is slower to iterate on.
+
 ## Good First Issues: One Per Person
 
 **Good first issues are for first-time contributors.** Please claim only **one** `good first issue`, and only if you have no merged PR in this repository yet. If you already have a merged PR here, please leave good first issues for newcomers and pick a regular `help wanted` issue instead — you are very welcome there. PRs that close a good first issue from someone who already has a merged PR (or another open good-first-issue PR) may be held so a new contributor can take it.
