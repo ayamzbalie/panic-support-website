@@ -70,7 +70,7 @@ export function Card({
 }) {
   return (
     <div
-      className={`card-surface rounded-card shadow-card p-(--space-5) ${className}`}
+      className={`card-surface rounded-card p-(--space-5) ${className}`}
     >
       {children}
     </div>
@@ -408,7 +408,7 @@ export function fmtDateTime(ts: number): string {
 
 export function SkeletonCard({ lines = 3 }: { lines?: number }) {
   return (
-    <div aria-hidden="true" className="card-surface rounded-card shadow-card p-(--space-5) space-y-3">
+    <div aria-hidden="true" className="card-surface rounded-card p-(--space-5) space-y-3">
       <div className="h-4 bg-night-700/80 rounded-full w-2/3 animate-pulse" />
       {Array.from({ length: lines }).map((_, i) => (
         <div key={i} className="h-3 bg-night-700/60 rounded-full animate-pulse" />
@@ -453,7 +453,7 @@ export function confirmDialog(message: string, confirmLabel = 'Delete'): Promise
     box.setAttribute('role', 'alertdialog');
     box.setAttribute('aria-modal', 'true');
     box.setAttribute('aria-label', message);
-    box.className = 'card-surface w-full max-w-sm rounded-card shadow-card p-(--space-5)';
+    box.className = 'card-surface w-full max-w-sm rounded-card p-(--space-5)';
     const text = document.createElement('p');
     text.className = 'text-sm leading-relaxed text-mist-100';
     text.textContent = message;

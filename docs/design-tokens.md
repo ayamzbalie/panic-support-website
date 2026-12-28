@@ -31,7 +31,7 @@ them to card sizes would silently re-round every existing
 
 | Token | Value | Used for |
 | --- | --- | --- |
-| `--shadow-card` | per theme, `0 8px 28px …` | `.card-surface` and `shadow-card` |
+| `--shadow-card` | per theme, `0 8px 28px …` | `.card-surface` (via `var(--shadow-card)`; do not use a `shadow-card` utility — Tailwind inlines the day value into it, ignoring per-theme overrides) |
 | `--shadow-float` | per theme, `0 12px 36px …` | `.glass-dock` floating surfaces |
 
 Both are theme-dependent: every theme block sets `--shadow-card` /
@@ -41,8 +41,9 @@ tinted shadow at 0.07–0.08 alpha (card) / 0.11–0.12 (float); `night` and
 `midnight` use black at 0.24–0.30 / 0.28–0.34. Day values:
 `--shadow-card: 0 8px 28px rgba(36, 56, 43, 0.07)`,
 `--shadow-float: 0 12px 36px rgba(36, 56, 43, 0.11)`.
-Note the tab dock itself renders with the card shadow today; it was migrated
-as `shadow-card` to avoid a visual change.
+Note the tab dock itself renders with the card shadow today via
+`.card-surface`; it was not switched to the float shadow, to avoid a
+visual change.
 
 ## Spacing
 

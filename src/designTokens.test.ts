@@ -1,8 +1,15 @@
+// @ts-expect-error node builtins have no types in this project
+import { readFileSync } from 'node:fs';
+// @ts-expect-error node builtins have no types in this project
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import css from './index.css?raw';
-import ui from './components/ui.tsx?raw';
-import tabBar from './components/TabBar.tsx?raw';
-import docs from '../docs/design-tokens.md?raw';
+
+// Read from disk: Vitest stubs CSS imports (even ?raw) to '' unless
+// test.css is enabled, which would make these guards vacuous.
+const css = readFileSync(resolve('src/index.css'), 'utf8');
+const ui = readFileSync(resolve('src/components/ui.tsx'), 'utf8');
+const tabBar = readFileSync(resolve('src/components/TabBar.tsx'), 'utf8');
+const docs = readFileSync(resolve('docs/design-tokens.md'), 'utf8');
 
 /**
  * Design-token guards (#192). Token values must keep matching the visuals
@@ -45,8 +52,8 @@ describe('design tokens (#192)', () => {
       const match = css.match(
         new RegExp(`html\\[data-theme="${theme}"\\] \\{([^}]*)\\}`),
       );
-      expect(match, `theme block ${theme}`).not.toBeNull();
-      return match![1];
+      if (!match) throw new Error(`theme block ${theme} not found`);
+      return match[1];
     };
     expect(themeBlock('day')).toContain(
       '--shadow-card: 0 8px 28px rgba(36, 56, 43, 0.07);',
@@ -87,13 +94,17 @@ describe('design tokens (#192)', () => {
 
   it('migrates cards, buttons, dock and inputs to the tokens', () => {
     // Cards / panels / buttons in ui.tsx
-    expect(ui).toContain('card-surface rounded-card shadow-card p-(--space-5)');
+    expect(ui).toContain('card-surface rounded-card p-(--space-5)');
+    // No shadow-card utility: Tailwind inlines the day value into it,
+    // which would override the per-theme .card-surface shadow.
+    expect(ui).not.toContain('shadow-card');
     expect(ui).toContain('rounded-pill');
     expect(ui).toContain('duration-(--motion-fast) ease-calm');
     expect(ui).toContain('rounded-panel');
     expect(ui).not.toContain('rounded-3xl');
     // Dock in TabBar.tsx keeps the card shadow it already rendered with.
-    expect(tabBar).toContain('rounded-dock shadow-card');
+    expect(tabBar).toContain('rounded-dock');
+    expect(tabBar).not.toContain('shadow-card');
     expect(tabBar).not.toContain('rounded-[1.7rem]');
     // Inputs and global button motion in index.css
     expect(css).toContain('border-radius: var(--radius-panel);');
