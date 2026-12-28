@@ -34,6 +34,7 @@ import AppFooter from './components/AppFooter';
 import PinLockScreen from './components/PinLockScreen';
 import ErrorBoundary from './components/ErrorBoundary';
 import { useDocumentTitle } from './hooks/useDocumentTitle';
+import { useKeyboardViewport } from './hooks/useKeyboardViewport';
 import { screenTitleKey } from './lib/screenTitle';
 import {
   PIN_LOCK_EVENT,
@@ -98,6 +99,8 @@ function readPanicIntent(): boolean {
 }
 
 function Shell() {
+  // Shared mobile-keyboard viewport vars + data-keyboard-open (#338).
+  useKeyboardViewport();
   const { user, loading, authError, logOut } = useAuth();
   const { t, tr, language } = useLanguage();
   const [tab, setTab] = useState<TabId>('home');
@@ -686,7 +689,7 @@ function Shell() {
             // (a 100dvh chat plus an in-flow footer left a blank scroll
             // block and clipped the rail). Bottom padding reserves room for
             // the fixed mobile tab bar; desktop uses a sidebar instead.
-            'flex h-dvh flex-col overflow-hidden pb-[calc(3.25rem+env(safe-area-inset-bottom))] lg:pb-0 [@media(max-height:600px)]:[&>header]:hidden'
+            'chat-shell flex h-dvh flex-col overflow-hidden pb-[calc(3.25rem+env(safe-area-inset-bottom))] lg:pb-0 [@media(max-height:600px)]:[&>header]:hidden'
           : 'min-h-dvh'
       }`}
     >

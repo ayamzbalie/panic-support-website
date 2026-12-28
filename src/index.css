@@ -657,6 +657,38 @@ html[lang="bn"] *::after {
   padding-bottom: calc(6.5rem + env(safe-area-inset-bottom));
 }
 
+/* Mobile keyboard (#338): vars + html[data-keyboard-open] come from
+   useKeyboardViewport. --keyboard-height is the iOS overlay height
+   (~0 on Android, where interactive-widget=resizes-content already
+   shrinks dvh), so subtracting/adding it never double-counts.
+   While typing on a phone the tab bar hides on every screen instead
+   of floating above the keyboard; it returns when the keyboard
+   closes. Desktop (>=1024px, sidebar) is untouched. */
+:root {
+  --keyboard-height: 0px;
+  --visual-viewport-height: 100dvh;
+}
+@media (max-width: 1023px) {
+  html[data-keyboard-open='true'] .mobile-tabbar {
+    display: none;
+  }
+  /* Chat shell ends above the keyboard; composer + send stay visible
+     and the tab-bar reserve padding is no longer needed. */
+  html[data-keyboard-open='true'] .chat-shell {
+    height: calc(100dvh - var(--keyboard-height));
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  /* Long form pages (journal/check-in/safety/settings): extra bottom
+     room so the focused field and its save action can scroll clear
+     of the overlay keyboard. Removed again on close. */
+  html[data-keyboard-open='true'] body {
+    padding-bottom: var(--keyboard-height);
+  }
+  html[data-keyboard-open='true'] .tabbar-pad {
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+  }
+}
+
 .glass {
   border: 1px solid var(--card-border);
   background: var(--glass-bg);
