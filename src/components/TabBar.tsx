@@ -84,6 +84,7 @@ export default function TabBar({
   emergencyUid = null,
   emergencySenderName,
   emergencySenderEmail,
+  emergencyGetIdToken,
   guest = false,
   compact = false,
 }: {
@@ -100,6 +101,7 @@ export default function TabBar({
   emergencyUid?: string | null;
   emergencySenderName?: string;
   emergencySenderEmail?: string;
+  emergencyGetIdToken?: () => Promise<string | null>;
   /** Guest mode: account-only entries say so in their accessible name. */
   guest?: boolean;
   /** Slimmer phone bar (chat shell) + hidden when the keyboard shrinks
@@ -253,6 +255,7 @@ export default function TabBar({
                   uid={emergencyUid}
                   senderName={emergencySenderName}
                   senderEmail={emergencySenderEmail}
+                  getIdToken={emergencyGetIdToken}
                   onMoreOptions={() => { onMoreOpen(false); onEmergency(); }}
                   onAddContact={() => selectMore('settings')}
                 />
@@ -307,6 +310,7 @@ export default function TabBar({
                 uid={emergencyUid}
                 senderName={emergencySenderName}
                 senderEmail={emergencySenderEmail}
+                getIdToken={emergencyGetIdToken}
                 onMoreOptions={onEmergency}
                 onAddContact={() => onMoreSelect('settings')}
               />

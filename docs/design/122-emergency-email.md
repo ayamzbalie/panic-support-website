@@ -1,9 +1,12 @@
 # Design note (#122): reliable emergency email alerts
 
-Status: **SUPERSEDED in part** — client-side FormSubmit/EmailJS auto-email
-shipped (2026-12-26); this note remains for a future server-sent option.
-No paid service, secret, or sender identity in this document is approved.
-Maintainer must fill §7 before any server-sent code.
+Status: **free server-sent path implemented, not yet deployed** —
+client-side FormSubmit/EmailJS auto-email shipped 2026-12-26, and the
+Cloudflare Worker + Brevo path in `worker/emergency-email/` was added
+2026-12-28 (see §7 decision). It stays inactive until the maintainer
+completes the account/deploy steps in
+`worker/emergency-email/README.md`; #122 closes only after a real
+own-inbox test send succeeds.
 
 ## 1. Problem and current state
 
@@ -86,11 +89,44 @@ free tier.
   (grep build output) or repo history.
 - Manual: send to maintainer's own test inbox only — never test on real contacts.
 
-## 7. Maintainer decisions required before any code
+## 7. Decision (2026-12-28): free Worker + Brevo, no billing
 
-- [ ] Accept/reject billing-enabled backend; monthly cap + budget-alert threshold
-- [ ] Provider choice with verified free-tier/price figures, date, source
-- [ ] Sender domain + From name/address; SPF/DKIM/DMARC setup done personally
-- [ ] Rate-limit numbers (per user / recipient / global) and cooldown
-- [ ] Log retention period; privacy-copy wording approval
-- [ ] Confirm location default-off change ships even if backend is deferred
+Chosen because the maintainer asked for a free arrangement with no
+card/billing: **Cloudflare Workers Free** (100,000 requests/day,
+https://developers.cloudflare.com/workers/platform/limits/) +
+**Brevo Free transactional email** (300 emails/day, verified sender
+email, API key held as a Worker secret,
+https://www.brevo.com/products/transactional-email/); limits verified
+2026-12-28. This avoids FormSubmit per-recipient activation and
+Firebase Blaze billing. Firebase Functions (Option A) is deferred
+unless the free tiers prove insufficient.
+
+Implemented in `worker/emergency-email/` + client path in
+`src/lib/reachOut.ts`: template-ID allowlist only (no free-form
+subject/message, no client-supplied addresses; note ≤500 chars,
+symptoms allowlisted, location validated/rounded, server-built body
+with 999 footer), verified-user token check mirroring
+`firestore.rules`, server-side resolution from
+`users/{uid}/settings/trustedContacts`, KV required in production
+(unbound → 503) with caps per-user 3/hour + 10/day, per-recipient
+(hashed) 2/day, global 250/day, reserve-before-send idempotency,
+kill-switch env flag, exact-origin CORS (production origin only by
+default), honest per-contact results, EmailJS/FormSubmit/mailto
+fallbacks kept, location default off. KV hashed records TTL ≤48h;
+they are outside individual delete-my-data scope and expire.
+
+Remaining maintainer steps (unchecked = not done yet):
+
+- [ ] Brevo free account; verify sender email; note new-account
+      sending approval may take time
+- [ ] Cloudflare free account; create RATE_LIMIT_KV namespace and
+      uncomment its binding in `wrangler.toml` (required for
+      production abuse protection)
+- [ ] Set `BREVO_SENDER_EMAIL` in `wrangler.toml`;
+      `wrangler secret put BREVO_API_KEY` (key never in chat/repo)
+- [ ] `wrangler deploy`; set GitHub Actions variable
+      `VITE_EMERGENCY_EMAIL_ENDPOINT` to the Worker URL
+- [ ] Add the exact Worker host (no `*.workers.dev` wildcard) to
+      `firebase.json` CSP `connect-src`, then deploy the app
+- [ ] Test send to maintainer's own inbox first, then one real
+      trusted contact with their knowledge; close #122 only after

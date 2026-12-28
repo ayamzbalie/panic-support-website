@@ -1,0 +1,31 @@
+# Free emergency-email Worker (issue #122) — Cloudflare Workers Free.
+# No secrets in this file, ever. BREVO_API_KEY is set with:
+#   npx wrangler secret put BREVO_API_KEY
+# See README.md in this folder for the full free setup.
+
+name = "panic-emergency-email"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+[vars]
+FIREBASE_PROJECT_ID = "anotherpanicattack"
+# Verified Brevo sender (must match the sender verified in Brevo).
+BREVO_SENDER_EMAIL = "REPLACE_WITH_VERIFIED_SENDER_EMAIL"
+BREVO_SENDER_NAME = "Panic Support"
+# CORS exact-origin allowlist. Default in code is ONLY the production
+# origin; add http://localhost:5173 here temporarily for local dev.
+ALLOWED_ORIGINS = "https://anotherpanicattack.web.app"
+# Kill switch: set to "true" and redeploy to disable sending instantly
+# (app falls back to EmailJS/FormSubmit/mailto).
+EMERGENCY_EMAIL_DISABLED = "false"
+# Local dev only: allow running without KV. NEVER "true" in production.
+# ALLOW_UNBOUND_KV_DEV = "true"
+
+# REQUIRED in production: without this binding the Worker returns 503
+# (rate limit + idempotency are not optional).
+# Create the free KV namespace, then uncomment and fill in its id:
+#   npx wrangler kv namespace create RATE_LIMIT_KV
+# [[kv_namespaces]]
+# binding = "RATE_LIMIT_KV"
+# id = "REPLACE_WITH_KV_NAMESPACE_ID"

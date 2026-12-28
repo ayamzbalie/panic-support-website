@@ -27,6 +27,7 @@ import {
   buildSmsLink,
   buildWhatsAppLink,
   isEmailJsConfigured,
+  isWorkerEmailConfigured,
   sendAutoEmail,
   type AutoEmailResult,
 } from '../lib/reachOut';
@@ -114,6 +115,7 @@ export function EmergencyNotification({
   >({});
   const [autoEmailAllSending, setAutoEmailAllSending] = useState(false);
   const emailJsConfigured = isEmailJsConfigured();
+  const workerEmailConfigured = isWorkerEmailConfigured();
 
   // Inline quick-add contact form
   const [addingContact, setAddingContact] = useState(false);
@@ -265,7 +267,30 @@ export function EmergencyNotification({
     ...(isValidEmail(user?.email) ? { senderEmail: user!.email! } : {}),
     subject: emailSubject,
     message: messageForContact(contact),
+    // Structured fields for the free Worker/Brevo path: template ID +
+    // capped note + allowlisted symptoms only, never free-form
+    // subject/message (the Worker builds the email server-side).
+    worker: {
+      templateId: (['panic', 'anxiety', 'low'].includes(activeTemplate.id)
+        ? activeTemplate.id
+        : 'panic') as 'panic' | 'anxiety' | 'low',
+      lang: language,
+      note: noteCustomized
+        ? note
+        : contact.message?.trim()
+          ? contact.message
+          : undefined,
+      symptoms,
+      includeLocation,
+      location: includeLocation ? location : null,
+    },
   });
+
+  // Signed-in only: the free Worker/Brevo path needs the ID token and
+  // resolves the saved contact server-side. Guests keep EmailJS/FormSubmit.
+  const autoEmailOptions = user
+    ? { getIdToken: () => user.getIdToken() }
+    : undefined;
 
   const autoEmailOne = async (contact: TrustedContact) => {
     if (!isValidEmail(contact.email)) return;
@@ -274,11 +299,15 @@ export function EmergencyNotification({
       ...prev,
       [contact.id]: { status: 'sending' },
     }));
-    const result = await sendAutoEmail({
-      ...autoEmailInput(contact),
-      toEmail: contact.email!,
-      toName: contact.name,
-    });
+    const result = await sendAutoEmail(
+      {
+        ...autoEmailInput(contact),
+        contactId: contact.id,
+        toEmail: contact.email!,
+        toName: contact.name,
+      },
+      autoEmailOptions,
+    );
     setAutoEmailState((prev) => ({ ...prev, [contact.id]: toUiState(result) }));
   };
 
@@ -306,11 +335,15 @@ export function EmergencyNotification({
           ...prev,
           [contact.id]: { status: 'sending' },
         }));
-        const result = await sendAutoEmail({
-          ...autoEmailInput(contact),
-          toEmail: contact.email!,
-          toName: contact.name,
-        });
+        const result = await sendAutoEmail(
+          {
+            ...autoEmailInput(contact),
+            contactId: contact.id,
+            toEmail: contact.email!,
+            toName: contact.name,
+          },
+          autoEmailOptions,
+        );
         const ui = toUiState(result);
         byAddress.set(key, ui);
         setAutoEmailState((prev) => ({ ...prev, [contact.id]: ui }));
@@ -1102,7 +1135,14 @@ export function EmergencyNotification({
               <h4 className="mb-2 text-sm font-semibold text-mist-100">
                 {tr('How Auto email works', 'স্বয়ংক্রিয় ইমেইল যেভাবে কাজ করে')}
               </h4>
-              {emailJsConfigured ? (
+              {workerEmailConfigured && user ? (
+                <p className="text-[13px] leading-relaxed text-mist-300">
+                  {tr(
+                    'Auto email sends through Cloudflare and the free Brevo email service, which process the recipient address and message — no email app opens. It is only shown as sent when Brevo confirms it accepted the email. If it cannot be confirmed, use WhatsApp, SMS, Call, or Email app instead.',
+                    'স্বয়ংক্রিয় ইমেইল Cloudflare ও ফ্রি Brevo ইমেইল সেবার মাধ্যমে পাঠানো হয়, যারা প্রাপকের ঠিকানা ও বার্তা প্রক্রিয়া করে — কোনো ইমেইল অ্যাপ খোলে না। Brevo ইমেইলটি গ্রহণ করেছে নিশ্চিত করলেই কেবল পাঠানো হয়েছে বলে দেখানো হয়। নিশ্চিত না হলে WhatsApp, SMS, কল বা ইমেইল অ্যাপ ব্যবহার করুন।',
+                  )}
+                </p>
+              ) : emailJsConfigured ? (
                 <p className="text-[13px] leading-relaxed text-mist-300">
                   {tr(
                     'Auto email sends through the configured EmailJS service — no email app opens. It is only shown as sent when EmailJS confirms. If it cannot be confirmed, use WhatsApp, SMS, Call, or Email app instead.',

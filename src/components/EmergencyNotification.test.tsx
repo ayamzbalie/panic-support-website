@@ -22,6 +22,7 @@ vi.mock('../lib/trustedContacts', () => ({
 }));
 vi.mock('../lib/reachOut', () => ({
   isEmailJsConfigured: () => false,
+  isWorkerEmailConfigured: () => false,
   sendAutoEmail: (...args: unknown[]) => mocks.sendAutoEmail(...args),
   sendAutoEmailToContacts: vi.fn(async () => []),
   buildMailtoLink: (email: string, subject: string, message: string) =>
@@ -163,7 +164,12 @@ describe('EmergencyNotification auto email honesty', () => {
       await screen.findByText(/Auto email confirmed sent to Mom/),
     ).toBeInTheDocument();
     expect(mocks.sendAutoEmail).toHaveBeenCalledWith(
-      expect.objectContaining({ toEmail: 'mom@example.com', message: 'msg' }),
+      expect.objectContaining({
+        contactId: 'c1',
+        toEmail: 'mom@example.com',
+        message: 'msg',
+      }),
+      undefined,
     );
   });
 

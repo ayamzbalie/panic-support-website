@@ -8,6 +8,16 @@ when changes landed in the repository, not when they were deployed.
 
 ### Added
 
+- 2026-12-28: Free server-sent emergency email path (#122, not yet
+  deployed): a dependency-free Cloudflare Worker
+  (`worker/emergency-email/`) verifies the Firebase ID token, resolves
+  saved trusted-contact IDs server-side, and sends via Brevo Free
+  (300/day; Workers Free 100k requests/day) with KV rate limits +
+  idempotency. The client tries it first for signed-in users only when
+  `VITE_EMERGENCY_EMAIL_ENDPOINT` is configured, and keeps
+  EmailJS/FormSubmit/mailto fallbacks. Maintainer account/deploy/test
+  steps remain before it goes live.
+
 - 2026-12-27: Bangla audio now plays on any device — pre-generated Bangla
   MP3s (257 files, ~13 MB, bn-BD voice) for the 3 guided meditations,
   10 techniques and every Bangla Learning chapter paragraph, with synced
