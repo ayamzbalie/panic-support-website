@@ -52,9 +52,10 @@ function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return (
     target.isContentEditable ||
-    target.tagName === 'INPUT' ||
-    target.tagName === 'TEXTAREA' ||
-    target.tagName === 'SELECT'
+    target.closest(
+      'input, textarea, select, [contenteditable="true"], ' +
+        '[contenteditable=""], [contenteditable="plaintext-only"]',
+    ) !== null
   );
 }
 
