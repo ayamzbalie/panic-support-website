@@ -27,6 +27,7 @@ import {
   buildSmsLink,
   buildWhatsAppLink,
   isEmailJsConfigured,
+  isWorkerEmailConfigured,
   sendAutoEmail,
   type AutoEmailResult,
 } from '../lib/reachOut';
@@ -114,6 +115,7 @@ export function EmergencyNotification({
   >({});
   const [autoEmailAllSending, setAutoEmailAllSending] = useState(false);
   const emailJsConfigured = isEmailJsConfigured();
+  const workerEmailConfigured = isWorkerEmailConfigured();
 
   // Inline quick-add contact form
   const [addingContact, setAddingContact] = useState(false);
@@ -267,6 +269,12 @@ export function EmergencyNotification({
     message: messageForContact(contact),
   });
 
+  // Signed-in only: the free Worker/Brevo path needs the ID token and
+  // resolves the saved contact server-side. Guests keep EmailJS/FormSubmit.
+  const autoEmailOptions = user
+    ? { getIdToken: () => user.getIdToken() }
+    : undefined;
+
   const autoEmailOne = async (contact: TrustedContact) => {
     if (!isValidEmail(contact.email)) return;
     if (autoEmailState[contact.id]?.status === 'sending') return;
@@ -274,11 +282,15 @@ export function EmergencyNotification({
       ...prev,
       [contact.id]: { status: 'sending' },
     }));
-    const result = await sendAutoEmail({
-      ...autoEmailInput(contact),
-      toEmail: contact.email!,
-      toName: contact.name,
-    });
+    const result = await sendAutoEmail(
+      {
+        ...autoEmailInput(contact),
+        contactId: contact.id,
+        toEmail: contact.email!,
+        toName: contact.name,
+      },
+      autoEmailOptions,
+    );
     setAutoEmailState((prev) => ({ ...prev, [contact.id]: toUiState(result) }));
   };
 
@@ -306,11 +318,15 @@ export function EmergencyNotification({
           ...prev,
           [contact.id]: { status: 'sending' },
         }));
-        const result = await sendAutoEmail({
-          ...autoEmailInput(contact),
-          toEmail: contact.email!,
-          toName: contact.name,
-        });
+        const result = await sendAutoEmail(
+          {
+            ...autoEmailInput(contact),
+            contactId: contact.id,
+            toEmail: contact.email!,
+            toName: contact.name,
+          },
+          autoEmailOptions,
+        );
         const ui = toUiState(result);
         byAddress.set(key, ui);
         setAutoEmailState((prev) => ({ ...prev, [contact.id]: ui }));
@@ -1102,7 +1118,14 @@ export function EmergencyNotification({
               <h4 className="mb-2 text-sm font-semibold text-mist-100">
                 {tr('How Auto email works', 'স্বয়ংক্রিয় ইমেইল যেভাবে কাজ করে')}
               </h4>
-              {emailJsConfigured ? (
+              {workerEmailConfigured && user ? (
+                <p className="text-[13px] leading-relaxed text-mist-300">
+                  {tr(
+                    'Auto email sends through the free Brevo email service via a small secure server — no email app opens and no activation is needed. It is only shown as sent when Brevo confirms. If it cannot be confirmed, use WhatsApp, SMS, Call, or Email app instead.',
+                    'স্বয়ংক্রিয় ইমেইল একটি ছোট নিরাপদ সার্ভারের মাধ্যমে ফ্রি Brevo ইমেইল সেবা দিয়ে পাঠানো হয় — কোনো ইমেইল অ্যাপ খোলে না এবং সক্রিয়করণের দরকার নেই। Brevo নিশ্চিত করলেই কেবল পাঠানো হয়েছে বলে দেখানো হয়। নিশ্চিত না হলে WhatsApp, SMS, কল বা ইমেইল অ্যাপ ব্যবহার করুন।',
+                  )}
+                </p>
+              ) : emailJsConfigured ? (
                 <p className="text-[13px] leading-relaxed text-mist-300">
                   {tr(
                     'Auto email sends through the configured EmailJS service — no email app opens. It is only shown as sent when EmailJS confirms. If it cannot be confirmed, use WhatsApp, SMS, Call, or Email app instead.',
