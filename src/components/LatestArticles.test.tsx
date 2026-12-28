@@ -178,7 +178,7 @@ describe('LatestArticles (#384)', () => {
         attempts: [],
         usedOffline: false,
         truncatedInput: false,
-      } as Awaited<ReturnType<typeof runLearningAi>>;
+      } as unknown as Awaited<ReturnType<typeof runLearningAi>>;
     });
 
     const { unmount } = renderLatest();
@@ -256,7 +256,7 @@ describe('LatestArticles (#384)', () => {
       attempts: [],
       usedOffline: true,
       truncatedInput: false,
-    } as Awaited<ReturnType<typeof runLearningAi>>);
+    } as unknown as Awaited<ReturnType<typeof runLearningAi>>);
 
     renderLatest();
 
