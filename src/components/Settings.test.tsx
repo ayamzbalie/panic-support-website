@@ -641,7 +641,7 @@ describe('Settings trusted contacts, messages, and safety plan UX', () => {
 
   it('theme and text size picks go through AppearanceContext at once', () => {
     render(<Settings />);
-    fireEvent.click(screen.getByRole('button', { name: /Ocean/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Ocean Mist/ }));
     expect(appearanceState.setTheme).toHaveBeenCalledWith('ocean');
     fireEvent.click(screen.getByRole('button', { name: /Large \(18px\)/ }));
     expect(appearanceState.setFontSize).toHaveBeenCalledWith('large');
