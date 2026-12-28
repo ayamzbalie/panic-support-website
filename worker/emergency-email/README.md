@@ -14,16 +14,26 @@ open until a real test email to the maintainer's own inbox succeeds.
 
 ## How it works
 
-1. The signed-in app POSTs `{ contactIds, subject, message, senderName,
-   idempotencyKey }` with the user's Firebase ID token. Recipient email
-   addresses are never accepted from the client.
+1. The signed-in app POSTs `{ contactIds, templateId, lang, note?,
+   symptoms?, includeLocation?, location?, senderName, idempotencyKey }`
+   with the user's Firebase ID token. **No free-form subject/message
+   and no recipient addresses are accepted** — subject/body are built
+   server-side from a fixed template allowlist (note capped at 500
+   chars, symptoms allowlisted, location validated/rounded), with a
+   999 / not-an-emergency-service footer. This stops the shared Brevo
+   sender becoming a spam relay.
 2. The Worker verifies the token (RS256, Google securetoken JWKS,
    iss/aud/exp/sub), then reads `users/{uid}/settings/trustedContacts`
    from Firestore with the caller's own token and resolves IDs to the
    saved emails. Unknown IDs are rejected per-contact.
-3. Per-user rate limits (5/hour, 10/day) and idempotency use the
-   `RATE_LIMIT_KV` KV binding. **KV is required for production** —
-   without it the Worker still sends, but abuse damping is off.
+3. Caps via `RATE_LIMIT_KV`: per-user 3/hour + 10/day, per-recipient
+   (hashed) 2/day, global 250/day, max 10 recipients, deduped;
+   counters + idempotency are reserved before sending and replaying a
+   key returns stored results with zero extra sends. **KV is required
+   in production** — unbound returns 503 and the app falls back
+   (`ALLOW_UNBOUND_KV_DEV="true"` is local-dev only). KV is eventually
+   consistent, so caps are soft; Brevo's 300/day is the backstop.
+   Kill switch: `EMERGENCY_EMAIL_DISABLED="true"` → 503 fallback.
 4. Each email is sent via Brevo with the verified sender and
    `Reply-To` = the user's verified email. "Sent" means Brevo accepted
    it; inbox delivery is never claimed. Message/recipient/location are
@@ -81,8 +91,15 @@ a PR, or any file in this repo** — it goes only into the Worker secret.
 
 ## Free-tier limits to remember
 
-- Brevo Free: 300 emails/day across the account; the app's per-user
-  caps (5/hour, 10/day) keep one account from eating the quota.
+- Brevo Free: 300 emails/day across the account; caps (per-user
+  3/hour + 10/day, per-recipient 2/day, global 250/day) keep abuse
+  from eating the quota.
+- Privacy: recipient address + message pass through Cloudflare and
+  Brevo; the app copy names this before enabling. KV stores only
+  SHA-256-hashed counter/idempotency keys with TTL ≤ 48h and result
+  statuses — no message, email, location, or raw uid. Those hashed
+  records cannot be individually deleted by "delete my data"; they
+  expire within 48 hours.
 - Workers Free: 100,000 requests/day; KV free tier covers the small
   rate-limit/idempotency records.
 - If either free tier is exhausted, sends fail honestly in the UI and
