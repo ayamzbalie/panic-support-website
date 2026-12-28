@@ -788,8 +788,9 @@ export default function AIChat({
   >(
     null,
   );
-  const measuredHeightsRef = useRef(new Map<string, number>());
-  const [measuredVersionTick, setMeasuredVersion] = useState(0);
+  const [measuredHeights, setMeasuredHeights] = useState(
+    () => new Map<string, number>(),
+  );
 
   const [listening, setListening] = useState(false);
   const [speakReplies, setSpeakReplies] = useState(false);
@@ -943,23 +944,22 @@ export default function AIChat({
   const messageHeights = useMemo(
     () =>
       sortedMessages.map(
-        (m) =>
-          measuredHeightsRef.current.get(m.id) ??
-          estimateMessageHeight(m.content),
+        (m) => measuredHeights.get(m.id) ?? estimateMessageHeight(m.content),
       ),
-    // measuredHeightsRef is mutated by the ResizeObserver below; the
-    // version bump in that observer is what re-runs this memo.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sortedMessages, measuredVersionTick],
+    [sortedMessages, measuredHeights],
   );
   const messageOffsets = useMemo(
     () => buildOffsets(messageHeights),
     [messageHeights],
   );
   const messageOffsetsRef = useRef(messageOffsets);
-  messageOffsetsRef.current = messageOffsets;
   const sortedMessagesRef = useRef(sortedMessages);
-  sortedMessagesRef.current = sortedMessages;
+  const measuredHeightsRef = useRef(measuredHeights);
+  useEffect(() => {
+    messageOffsetsRef.current = messageOffsets;
+    sortedMessagesRef.current = sortedMessages;
+    measuredHeightsRef.current = measuredHeights;
+  }, [messageOffsets, sortedMessages, measuredHeights]);
 
   // Measure rendered bubbles; when one above the viewport changes
   // height, anchor scrollTop by the delta so reading history (or a
@@ -992,7 +992,8 @@ export default function AIChat({
           }
         }
       }
-      if (changed) setMeasuredVersion((v) => v + 1);
+      if (changed)
+        setMeasuredHeights(new Map(measuredHeightsRef.current));
     });
     el.querySelectorAll('[data-virtual-id]').forEach((node) =>
       observer.observe(node),
