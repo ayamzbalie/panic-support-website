@@ -7,10 +7,14 @@ no card**: [Cloudflare Workers Free](https://developers.cloudflare.com/workers/p
 first-send activation problem for signed-in users. FormSubmit / EmailJS /
 mailto / WhatsApp / SMS / call remain as fallbacks in the app.
 
-**Status: code ready, not deployed yet.** Until the steps below are done
-and `VITE_EMERGENCY_EMAIL_ENDPOINT` is set, the app keeps using the
-existing EmailJS/FormSubmit path exactly as before. Issue #122 stays
-open until a real test email to the maintainer's own inbox succeeds.
+**Status: deploy wiring in progress (2026-12-28).** Brevo account is
+validated with a verified "Panic Support" sender, the KV namespace
+exists and is bound in `wrangler.toml`, and the Worker deploys via
+Cloudflare Workers Builds (Git integration, root directory
+`/worker/emergency-email`). Until the endpoint variable is set in
+the app build and a real test email to the maintainer's own inbox
+succeeds, the app keeps using the existing EmailJS/FormSubmit path
+and issue #122 stays open.
 
 ## How it works
 
@@ -52,19 +56,20 @@ a PR, or any file in this repo** — it goes only into the Worker secret.
      that can take some time — do this step first.
    - Create an API key (Brevo → SMTP & API → API Keys). Keep it only
      for step 3.
-2. **Cloudflare account + KV**
-   - Create a free account at https://dash.cloudflare.com (no card).
-   - From this folder: `npx wrangler login`, then
-     `npx wrangler kv namespace create RATE_LIMIT_KV`.
-   - Uncomment the `[[kv_namespaces]]` block in `wrangler.toml` and
-     paste the namespace id it prints.
-   - Set `BREVO_SENDER_EMAIL` in `wrangler.toml` to the verified
-     sender from step 1.
+2. **Cloudflare account + KV** (done 2026-12-28)
+   - Free account at https://dash.cloudflare.com (no card).
+   - KV namespace `panic-emergency-email-rate-limit` created and
+     bound as `RATE_LIMIT_KV` in `wrangler.toml`.
+   - `BREVO_SENDER_EMAIL` is set as a dashboard variable (Worker →
+     Settings → Variables and Secrets), not committed; `keep_vars`
+     in `wrangler.toml` preserves dashboard vars/secrets on deploy.
 3. **Secret + deploy**
-   - `npx wrangler secret put BREVO_API_KEY` (paste the key at the
-     prompt only).
-   - `npx wrangler deploy` — note the Worker URL it prints, e.g.
-     `https://panic-emergency-email.<your-subdomain>.workers.dev`.
+   - Set `BREVO_API_KEY` as a dashboard secret (Worker → Settings →
+     Variables and Secrets → Add → Secret); paste the key there only.
+   - Deploy via Workers Builds Git integration (root directory
+     `/worker/emergency-email`), or `npx wrangler deploy` locally.
+     Worker URL:
+     `https://panic-emergency-email.abid-hasan-tng.workers.dev`.
 4. **Point the app at it**
    - GitHub repo → Settings → Secrets and variables → Actions →
      Variables: add `VITE_EMERGENCY_EMAIL_ENDPOINT` = the Worker URL.
@@ -76,10 +81,9 @@ a PR, or any file in this repo** — it goes only into the Worker secret.
      (this PR could not edit workflow files — GitHub App permission —
      so this one maintainer edit is required, or the variable never
      reaches the build).
-   - Add the **exact** Worker host to `connect-src` in `firebase.json`
-     (never a `*.workers.dev` wildcard), e.g.
-     `https://panic-emergency-email.<your-subdomain>.workers.dev`.
-     Without this the browser CSP blocks the call.
+   - The **exact** Worker host is in `connect-src` in
+     `firebase.json` (never a `*.workers.dev` wildcard). Without
+     this the browser CSP blocks the call.
    - Merge/deploy the app so the build picks up the variable.
 5. **Test safely**
    - Add **your own** email as a trusted contact, sign in, and send a
