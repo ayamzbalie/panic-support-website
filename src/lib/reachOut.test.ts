@@ -6,6 +6,7 @@ import {
   buildSmsLink,
   buildWhatsAppLink,
   readEmailJsConfig,
+  readWorkerEndpoint,
   sendAutoEmail,
   sendAutoEmailToContacts,
 } from './reachOut';
@@ -335,5 +336,109 @@ describe('FormSubmit endpoint + response classification', () => {
     const csp = /connect-src ([^;"]*)/.exec(firebaseJsonRaw)?.[1] ?? '';
     expect(csp).toContain('https://formsubmit.co');
     expect(csp).toContain('https://api.emailjs.com');
+  });
+});
+
+describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
+  const endpoint = 'https://panic-emergency-email.example.workers.dev';
+  const workerInput = { ...input, contactId: 'c1' };
+  const getIdToken = async () => 'id-token';
+
+  it('readWorkerEndpoint accepts only http(s) URLs', () => {
+    expect(readWorkerEndpoint({})).toBeNull();
+    expect(
+      readWorkerEndpoint({ VITE_EMERGENCY_EMAIL_ENDPOINT: 'not a url' }),
+    ).toBeNull();
+    expect(
+      readWorkerEndpoint({
+        VITE_EMERGENCY_EMAIL_ENDPOINT: `${endpoint}/`,
+      }),
+    ).toBe(endpoint);
+  });
+
+  it('posts contact ID + token only (never the recipient address) and claims sent on Brevo confirmation', async () => {
+    const fetchFn = vi.fn(async () =>
+      jsonResponse({
+        results: [{ contactId: 'c1', status: 'sent', provider: 'brevo' }],
+      }),
+    );
+    const result = await sendAutoEmail(workerInput, {
+      fetchFn,
+      emailJsConfig: null,
+      workerEndpoint: endpoint,
+      getIdToken,
+      idempotencyKey: 'test-key-123',
+    });
+    expect(result).toEqual({ status: 'sent', provider: 'brevo' });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchFn.mock.calls[0] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe(endpoint);
+    expect(
+      (init.headers as Record<string, string>).Authorization,
+    ).toBe('Bearer id-token');
+    const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+    expect(body.contactIds).toEqual(['c1']);
+    expect(body.idempotencyKey).toBe('test-key-123');
+    expect(JSON.stringify(body)).not.toContain('mom@example.com');
+  });
+
+  it('falls back to FormSubmit on a definitive worker failure', async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            error: 'email_not_configured',
+            results: [
+              {
+                contactId: 'c1',
+                status: 'failed',
+                provider: 'brevo',
+                error: 'email_not_configured',
+              },
+            ],
+          },
+          503,
+        ),
+      )
+      .mockResolvedValueOnce(jsonResponse({ success: 'true' }));
+    const result = await sendAutoEmail(workerInput, {
+      fetchFn,
+      emailJsConfig: null,
+      workerEndpoint: endpoint,
+      getIdToken,
+    });
+    expect(result).toEqual({ status: 'sent', provider: 'formsubmit' });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not fall back on worker network failure (may already have sent)', async () => {
+    const fetchFn = vi.fn(async () => {
+      throw new TypeError('offline');
+    });
+    const result = await sendAutoEmail(workerInput, {
+      fetchFn,
+      emailJsConfig: null,
+      workerEndpoint: endpoint,
+      getIdToken,
+    });
+    expect(result).toEqual({ status: 'failed', reason: 'network' });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips the worker without a token or contact ID (guest path unchanged)', async () => {
+    const fetchFn = vi.fn(async () => jsonResponse({ success: 'true' }));
+    const noToken = await sendAutoEmail(workerInput, {
+      fetchFn,
+      emailJsConfig: null,
+      workerEndpoint: endpoint,
+      getIdToken: async () => null,
+    });
+    expect(noToken).toEqual({ status: 'sent', provider: 'formsubmit' });
+    const [url] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain('formsubmit.co');
   });
 });
