@@ -164,7 +164,12 @@ describe('EmergencyNotification auto email honesty', () => {
       await screen.findByText(/Auto email confirmed sent to Mom/),
     ).toBeInTheDocument();
     expect(mocks.sendAutoEmail).toHaveBeenCalledWith(
-      expect.objectContaining({ toEmail: 'mom@example.com', message: 'msg' }),
+      expect.objectContaining({
+        contactId: 'c1',
+        toEmail: 'mom@example.com',
+        message: 'msg',
+      }),
+      undefined,
     );
   });
 
