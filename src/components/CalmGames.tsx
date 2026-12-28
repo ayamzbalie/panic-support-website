@@ -785,12 +785,19 @@ export default function CalmGames({
             ))}
           </div>
 
-          <p className="font-display text-xl text-mist-50" aria-hidden="true">
+          <p
+            className="font-display text-xl text-mist-50"
+            aria-hidden={breathAuto || undefined}
+            role={breathAuto ? undefined : 'status'}
+            aria-live={breathAuto ? undefined : 'polite'}
+          >
             {breathInstruction}
           </p>
-          <p className="sr-only" role="status" aria-live="polite">
-            {breathPhaseAnnouncement}
-          </p>
+          {breathAuto && (
+            <p className="sr-only" role="status" aria-live="polite">
+              {breathPhaseAnnouncement}
+            </p>
+          )}
 
           <div className="flex h-56 items-center justify-center">
             <button
