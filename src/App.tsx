@@ -782,7 +782,7 @@ function Shell() {
         !showEmergencyAlert && (
         <div
           role="status"
-          className="card-surface fixed inset-x-3 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-50 rounded-3xl p-4 lg:inset-x-auto lg:bottom-6 lg:right-6 lg:w-96"
+          className="reminder-toast card-surface fixed inset-x-3 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] z-50 rounded-3xl p-4 lg:inset-x-auto lg:bottom-6 lg:right-6 lg:w-96"
         >
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-glow-300">
             {tr('Reminder', 'রিমাইন্ডার')}

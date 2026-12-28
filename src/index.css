@@ -669,7 +669,8 @@ html[lang="bn"] *::after {
   --visual-viewport-height: 100dvh;
 }
 @media (max-width: 1023px) {
-  html[data-keyboard-open='true'] .mobile-tabbar {
+  html[data-keyboard-open='true'] .mobile-tabbar,
+  html[data-keyboard-open='true'] .reminder-toast {
     display: none;
   }
   /* Chat shell ends above the keyboard; composer + send stay visible
@@ -683,6 +684,9 @@ html[lang="bn"] *::after {
      of the overlay keyboard. Removed again on close. */
   html[data-keyboard-open='true'] body {
     padding-bottom: var(--keyboard-height);
+  }
+  html[data-keyboard-open='true'] {
+    scroll-padding-bottom: calc(1rem + var(--keyboard-height));
   }
   html[data-keyboard-open='true'] .tabbar-pad {
     padding-bottom: calc(1rem + env(safe-area-inset-bottom));
