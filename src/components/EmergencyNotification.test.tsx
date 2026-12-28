@@ -22,6 +22,7 @@ vi.mock('../lib/trustedContacts', () => ({
 }));
 vi.mock('../lib/reachOut', () => ({
   isEmailJsConfigured: () => false,
+  isWorkerEmailConfigured: () => false,
   sendAutoEmail: (...args: unknown[]) => mocks.sendAutoEmail(...args),
   sendAutoEmailToContacts: vi.fn(async () => []),
   buildMailtoLink: (email: string, subject: string, message: string) =>
