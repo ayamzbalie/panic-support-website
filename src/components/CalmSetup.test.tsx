@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LanguageProvider } from '../i18n/LanguageContext';
 import { AuthProvider } from '../context/AuthContext';
 import CalmSetupScreen, { CommunicationCard, NonBreathingPath, RecoveryPlanRunner } from './CalmSetup';
-import { DEFAULT_CALM_SETUP, readCalmSetup } from '../lib/calmSetup';
+import {
+  DEFAULT_CALM_SETUP,
+  clearCalmSetupCache,
+  readCalmSetup,
+} from '../lib/calmSetup';
 
 vi.mock('../context/AuthContext', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../context/AuthContext')>();
@@ -20,7 +24,13 @@ const wrap = (node: React.ReactNode) =>
     </AuthProvider>,
   );
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  localStorage.clear();
+  // Encrypted writes persist async: drop the cache (bumping the
+  // write generation) so a previous test's in-flight encrypt
+  // cannot resurrect its setup after the clear above.
+  clearCalmSetupCache(null);
+});
 
 describe('CalmSetupScreen', () => {
   it('builds and persists a plan, sensory profile and discreet mode', () => {
