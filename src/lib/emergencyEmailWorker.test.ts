@@ -290,7 +290,7 @@ async function harness(opts: {
       const status = opts.brevoStatus ?? 201;
       return {
         ok: status < 300, status,
-        json: async () => ({ messageId: 'x' }),
+        json: async () => (status < 300 ? { messageId: 'x' } : { code: 'missing_parameter', message: 'secret detail' }),
         text: async () => '{"messageId":"x"}',
       } as Response;
     }
@@ -338,14 +338,15 @@ describe('handleRequest', () => {
       replyTo: { email: string };
       to: unknown;
       textContent: string;
-      htmlContent?: unknown;
+      htmlContent: string;
       headers: { idempotencyKey: string };
     };
     expect(payload.sender.email).toBe('sender@example.com');
     expect(payload.replyTo.email).toBe('abid@example.com');
     expect(payload.to).toEqual([{ email: 'amma@example.com', name: 'Amma' }]);
     expect(payload.textContent).toContain('999');
-    expect(payload.htmlContent).toBeUndefined();
+    expect(payload.htmlContent).toContain('999');
+    expect(payload.htmlContent).not.toContain('<script');
     expect(payload.headers.idempotencyKey).toContain('test-key-123');
     expect(log).not.toHaveBeenCalled();
     log.mockRestore();
@@ -464,7 +465,8 @@ describe('handleRequest', () => {
     });
     const body = (await res.json()) as { results: Array<Record<string, string>> };
     expect(body.results[0].status).toBe('failed');
-    expect(body.results[0].error).toBe(`brevo_http_${status}`);
+    expect(body.results[0].error).toBe(`brevo_http_${status}_missing_parameter`);
+    expect(JSON.stringify(body)).not.toContain('secret detail');
     expect(JSON.stringify(body)).not.toContain('test-key-not-real');
   });
 });

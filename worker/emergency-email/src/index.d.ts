@@ -2,6 +2,7 @@
 export const FETCH_TIMEOUTS_MS: { jwks: number; firestore: number; brevo: number };
 export function timeoutSignal(ms: number): AbortSignal;
 export function isTimeoutError(error: unknown): boolean;
+export function escapeHtml(value: string): string;
 export const DEFAULT_ALLOWED_ORIGINS: string[];
 export const LIMITS: {
   maxContactIds: number;

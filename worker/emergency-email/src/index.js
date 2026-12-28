@@ -47,6 +47,15 @@ export function timeoutSignal(ms) {
   return controller.signal;
 }
 
+export function escapeHtml(value) {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
 export function isTimeoutError(error) {
   return (
     error?.name === 'TimeoutError' || error?.name === 'AbortError'
@@ -523,6 +532,9 @@ export async function sendViaBrevo(
     ],
     subject: stripCrLf(subject),
     textContent: text,
+    // Brevo requires htmlContent when no templateId is used; escaped
+    // plain text only, never client-supplied HTML.
+    htmlContent: `<p>${escapeHtml(text).replaceAll('\n', '<br>')}</p>`,
     tags: ['panic-support-emergency'],
     headers: { idempotencyKey },
   };
@@ -550,9 +562,24 @@ export async function sendViaBrevo(
     }
     throw error;
   }
-  // Never echo Brevo error bodies (may contain account detail).
+  // Never echo Brevo error bodies/messages (may contain account or
+  // recipient detail). Surface only HTTP status + Brevo error code
+  // category (e.g. brevo_http_400_missing_parameter) for diagnosis.
   if (res.ok) return { status: 'sent', provider: 'brevo' };
-  return { status: 'failed', provider: 'brevo', error: `brevo_http_${res.status}` };
+  let code = '';
+  try {
+    const body = await res.json();
+    if (typeof body?.code === 'string' && /^[a-z0-9_]{1,64}$/i.test(body.code)) {
+      code = `_${body.code.toLowerCase()}`;
+    }
+  } catch { /* non-JSON error body: status only */ }
+  // Stage + status category only; never message/recipient/secret.
+  console.error(`stage=brevo_send error=brevo_http_${res.status}${code}`);
+  return {
+    status: 'failed',
+    provider: 'brevo',
+    error: `brevo_http_${res.status}${code}`,
+  };
 }
 
 /* ------------------------------------------------------------------ */
