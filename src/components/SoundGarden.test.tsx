@@ -161,7 +161,6 @@ describe('SoundGarden', () => {
     expect(totalOscillators()).toBe(1);
   });
 
-
   it('shows number-key hints, aria-keyshortcuts and a focus ring', () => {
     render(<SoundGarden />);
     expect(
