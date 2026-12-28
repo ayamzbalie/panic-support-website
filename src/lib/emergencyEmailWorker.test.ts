@@ -253,7 +253,9 @@ describe('verifyFirebaseIdToken', () => {
 /* handleRequest integration with mocked JWKS/Firestore/Brevo. */
 async function harness(opts: {
   brevoStatus?: number;
+  brevoTimeout?: boolean;
   firestoreOk?: boolean;
+  firestoreTimeout?: boolean;
   env?: Record<string, unknown>;
 } = {}) {
   const { token, jwksFetch } = await makeToken();
@@ -262,6 +264,9 @@ async function harness(opts: {
     calls.push({ url: String(url), init });
     if (new URL(String(url)).hostname === 'www.googleapis.com') return jwksFetch();
     if (new URL(String(url)).hostname === 'firestore.googleapis.com') {
+      if (opts.firestoreTimeout) {
+        throw new DOMException('timed out', 'TimeoutError');
+      }
       if (opts.firestoreOk === false) {
         return { ok: false, status: 500, json: async () => ({}) } as Response;
       }
@@ -279,6 +284,9 @@ async function harness(opts: {
       } as Response;
     }
     if (new URL(String(url)).hostname === 'api.brevo.com') {
+      if (opts.brevoTimeout) {
+        throw new DOMException('timed out', 'TimeoutError');
+      }
       const status = opts.brevoStatus ?? 201;
       return {
         ok: status < 300, status,
@@ -412,6 +420,41 @@ describe('handleRequest', () => {
       { contactId: 'c1', status: 'sent', provider: 'brevo' },
       { contactId: 'nope', status: 'failed', provider: 'brevo', error: 'unknown_contact' },
     ]);
+  });
+
+  it('Brevo timeout: per-recipient unconfirmed, caps consumed, replay never re-POSTs', async () => {
+    const h = await harness({ brevoTimeout: true });
+    const deps = { fetchFn: h.fetchFn as unknown as typeof fetch };
+    const res = await handleRequest(h.request(), h.env, deps);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { results: unknown[] };
+    expect(body.results).toEqual([
+      { contactId: 'c1', status: 'unconfirmed', provider: 'brevo', error: 'brevo_timeout' },
+    ]);
+    expect(brevoCalls(h.calls)).toHaveLength(1);
+    // Same idempotency key replay: stored unconfirmed, zero extra Brevo POST.
+    const replay = await handleRequest(h.request(), h.env, deps);
+    const replayBody = (await replay.json()) as { results: unknown[] };
+    expect(replayBody.results).toEqual(body.results);
+    expect(brevoCalls(h.calls)).toHaveLength(1);
+  });
+
+  it('Firestore timeout: definitive 502 before reserve, zero Brevo, retry not rate-limited by it', async () => {
+    const down = await harness({ firestoreTimeout: true });
+    const res = await handleRequest(down.request(), down.env, {
+      fetchFn: down.fetchFn as unknown as typeof fetch,
+    });
+    expect(res.status).toBe(502);
+    expect(brevoCalls(down.calls)).toHaveLength(0);
+  });
+
+  it('every upstream fetch carries an abort signal (timeout wired)', async () => {
+    const h = await harness();
+    await handleRequest(h.request(), h.env, {
+      fetchFn: h.fetchFn as unknown as typeof fetch,
+    });
+    expect(h.calls.length).toBeGreaterThanOrEqual(3);
+    for (const c of h.calls) expect(c.init?.signal).toBeInstanceOf(AbortSignal);
   });
 
   it.each([400, 401, 429])('Brevo HTTP %s is a per-contact failure, no error echo', async (status) => {

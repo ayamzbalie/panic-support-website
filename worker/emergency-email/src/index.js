@@ -35,6 +35,24 @@
  *   bodies/secrets are never echoed. This is not an emergency service.
  */
 
+export const FETCH_TIMEOUTS_MS = { jwks: 5_000, firestore: 5_000, brevo: 10_000 };
+
+/** AbortSignal.timeout with AbortController fallback (older runtimes/tests). */
+export function timeoutSignal(ms) {
+  if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+    return AbortSignal.timeout(ms);
+  }
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+}
+
+export function isTimeoutError(error) {
+  return (
+    error?.name === 'TimeoutError' || error?.name === 'AbortError'
+  );
+}
+
 export const DEFAULT_ALLOWED_ORIGINS = ['https://anotherpanicattack.web.app'];
 
 export const LIMITS = {
@@ -387,7 +405,12 @@ async function fetchJwks(fetchFn, force = false) {
   if (!force && jwksCache.keys && Date.now() - jwksCache.fetchedAt < 3600_000) {
     return jwksCache.keys;
   }
-  const res = await fetchFn(JWKS_URL);
+  let res;
+  try {
+    res = await fetchFn(JWKS_URL, { signal: timeoutSignal(FETCH_TIMEOUTS_MS.jwks) });
+  } catch {
+    return null; // JWKS timeout/network: definitive, nothing sent yet.
+  }
   if (!res.ok) return null;
   const jwks = await res.json();
   jwksCache = { keys: jwks.keys ?? [], fetchedAt: Date.now() };
@@ -476,6 +499,7 @@ export async function loadSavedContacts(projectId, uid, idToken, fetchFn = fetch
     `/settings/trustedContacts`;
   const res = await fetchFn(url, {
     headers: { Authorization: `Bearer ${idToken}` },
+    signal: timeoutSignal(FETCH_TIMEOUTS_MS.firestore),
   });
   if (res.status === 404) return [];
   if (!res.ok) throw new Error('contacts_unavailable');
@@ -505,15 +529,27 @@ export async function sendViaBrevo(
   if (replyToEmail && EMAIL_RE.test(replyToEmail)) {
     payload.replyTo = { email: replyToEmail };
   }
-  const res = await fetchFn(BREVO_SEND_URL, {
+  let res;
+  try {
+    res = await fetchFn(BREVO_SEND_URL, {
     method: 'POST',
+    signal: timeoutSignal(FETCH_TIMEOUTS_MS.brevo),
     headers: {
       'api-key': env.BREVO_API_KEY,
       'Content-Type': 'application/json',
       Accept: 'application/json',
     },
     body: JSON.stringify(payload),
-  });
+    });
+  } catch (error) {
+    // Timeout after the request left: Brevo may have accepted it.
+    // Unconfirmed, never a definitive failure (no client fallback,
+    // no double-send). Caps stay consumed; no refund.
+    if (isTimeoutError(error)) {
+      return { status: 'unconfirmed', provider: 'brevo', error: 'brevo_timeout' };
+    }
+    throw error;
+  }
   // Never echo Brevo error bodies (may contain account detail).
   if (res.ok) return { status: 'sent', provider: 'brevo' };
   return { status: 'failed', provider: 'brevo', error: `brevo_http_${res.status}` };
@@ -583,6 +619,17 @@ export async function handleRequest(request, env = {}, deps = {}) {
   if (!validated.ok) return jsonResponse({ error: validated.error }, 400, cors);
   const value = validated.value;
 
+  // Resolve contacts BEFORE reserving caps/idempotency: a JWKS or
+  // Firestore timeout here is definitive (nothing sent, no caps
+  // consumed) and the client may safely fall back.
+  let savedContacts;
+  try {
+    savedContacts = await loadSavedContacts(projectId, caller.uid, idToken, fetchFn);
+  } catch {
+    const results = failedResults(value.contactIds, 'contacts_unavailable');
+    return jsonResponse({ error: 'contacts_unavailable', results }, 502, cors);
+  }
+
   let reservation = { state: 'reserved', idemKey: null };
   if (kv) {
     reservation = await reserveSend(kv, caller.uid, value.idempotencyKey);
@@ -605,36 +652,30 @@ export async function handleRequest(request, env = {}, deps = {}) {
     }
   }
 
-  let savedContacts;
-  try {
-    savedContacts = await loadSavedContacts(projectId, caller.uid, idToken, fetchFn);
-  } catch {
-    const results = failedResults(value.contactIds, 'contacts_unavailable');
-    await completeSend(kv, reservation.idemKey, results);
-    return jsonResponse({ error: 'contacts_unavailable', results }, 502, cors);
-  }
 
   const { subject, text } = buildEmailText(value);
   const recipients = resolveRecipients(value.contactIds, savedContacts);
-  const results = [];
-  for (const recipient of recipients) {
+  // Bounded parallel (3) so 10 recipients x 10s Brevo timeout cannot
+  // blow the client's 30s Worker budget serially. Order preserved;
+  // each result is distinctly sent / unconfirmed / failed.
+  const results = new Array(recipients.length);
+  let nextIndex = 0;
+  async function sendOne(recipient) {
     if (!recipient.ok) {
-      results.push({
+      return {
         contactId: recipient.contactId,
         status: 'failed',
         provider: 'brevo',
         error: recipient.error,
-      });
-      continue;
+      };
     }
     if (kv && !(await reserveRecipient(kv, recipient.email))) {
-      results.push({
+      return {
         contactId: recipient.contactId,
         status: 'failed',
         provider: 'brevo',
         error: 'recipient_rate_limited',
-      });
-      continue;
+      };
     }
     try {
       const sent = await sendViaBrevo(
@@ -648,16 +689,26 @@ export async function handleRequest(request, env = {}, deps = {}) {
         },
         fetchFn,
       );
-      results.push({ contactId: recipient.contactId, ...sent });
+      return { contactId: recipient.contactId, ...sent };
     } catch {
-      results.push({
+      return {
         contactId: recipient.contactId,
         status: 'failed',
         provider: 'brevo',
         error: 'brevo_unreachable',
-      });
+      };
     }
   }
+  async function lane() {
+    while (nextIndex < recipients.length) {
+      const i = nextIndex;
+      nextIndex += 1;
+      results[i] = await sendOne(recipients[i]);
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(3, recipients.length) }, () => lane()),
+  );
 
   await completeSend(kv, reservation.idemKey, results);
   return jsonResponse({ results }, 200, cors);

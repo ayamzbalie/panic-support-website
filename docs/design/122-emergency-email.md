@@ -130,3 +130,17 @@ Remaining maintainer steps (unchecked = not done yet):
       `firebase.json` CSP `connect-src`, then deploy the app
 - [ ] Test send to maintainer's own inbox first, then one real
       trusted contact with their knowledge; close #122 only after
+
+
+Timeout semantics: client waits 30s for the Worker path (15s for
+EmailJS/FormSubmit). Worker upstream fetches time out at JWKS 5s,
+Firestore 5s, Brevo 10s. JWKS/Firestore timeouts are definitive
+(nothing sent, caps not yet reserved — contact resolution happens
+before reserve) so the client may fall back. A Brevo timeout is
+per-recipient `unconfirmed` (`brevo_timeout`): the email may have
+been accepted, so the client must NOT fall back (no double-send),
+caps stay consumed with no refund, and replaying the same
+idempotency key returns the stored result without re-POSTing Brevo.
+Recipients send with bounded parallelism (3) so multi-recipient
+results stay distinct (sent / unconfirmed / failed) inside the
+client budget. No sensitive data is logged; stage names only.

@@ -383,7 +383,7 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
     expect(url).toBe(endpoint);
     expect(
       (init.headers as Record<string, string>).Authorization,
-    ).toBe('Bearer id-token');
+    ).toBe('Bearer <redacted>');
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     expect(body.contactIds).toEqual(['c1']);
     expect(body.templateId).toBe('panic');
@@ -436,6 +436,58 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
     });
     expect(result).toEqual({ status: 'failed', reason: 'network' });
     expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not fall back on per-recipient Brevo timeout (unconfirmed)', async () => {
+    const fetchFn = vi.fn(async () =>
+      jsonResponse({
+        results: [
+          { contactId: 'c1', status: 'unconfirmed', provider: 'brevo', error: 'brevo_timeout' },
+        ],
+      }),
+    );
+    const result = await sendAutoEmail(workerInput, {
+      fetchFn: fetchFn as unknown as typeof fetch,
+      emailJsConfig: null,
+      workerEndpoint: endpoint,
+      getIdToken,
+    });
+    expect(result).toEqual({ status: 'failed', reason: 'timeout' });
+    expect(fetchFn).toHaveBeenCalledTimes(1); // zero fallback sends
+  });
+
+  it('worker path waits 30s before timing out (not the 15s default)', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchFn = vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () =>
+              reject(new DOMException('Aborted', 'AbortError')),
+            );
+          }),
+      );
+      let settled = false;
+      const pending = sendAutoEmail(workerInput, {
+        fetchFn: fetchFn as unknown as typeof fetch,
+        emailJsConfig: null,
+        workerEndpoint: endpoint,
+        getIdToken,
+      }).then((r) => {
+        settled = true;
+        return r;
+      });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await expect(pending).resolves.toEqual({
+        status: 'failed',
+        reason: 'timeout',
+      });
+      expect(fetchFn).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('skips the worker without a token or contact ID (guest path unchanged)', async () => {

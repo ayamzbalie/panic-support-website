@@ -180,6 +180,8 @@ function defaultPageUrl(): string | undefined {
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+/** Worker path: cold JWKS/Firestore/KV + Brevo need more headroom. */
+export const WORKER_TIMEOUT_MS = 30_000;
 
 async function fetchWithTimeout(
   fetchFn: typeof fetch,
@@ -397,7 +399,7 @@ export async function sendAutoEmail(
         workerEndpoint,
         idToken,
         fetchFn,
-        timeoutMs,
+        options.timeoutMs ?? WORKER_TIMEOUT_MS,
         options.idempotencyKey ?? newIdempotencyKey(),
       );
       if (attempt.kind === 'sent' || attempt.kind === 'unconfirmed') {
