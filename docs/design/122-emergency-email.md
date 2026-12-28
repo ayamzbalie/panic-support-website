@@ -102,11 +102,18 @@ Firebase Blaze billing. Firebase Functions (Option A) is deferred
 unless the free tiers prove insufficient.
 
 Implemented in `worker/emergency-email/` + client path in
-`src/lib/reachOut.ts`: contact IDs only (never client-supplied
-addresses), Firebase ID-token verification, server-side resolution
-from `users/{uid}/settings/trustedContacts`, per-user caps
-(5/hour, 10/day) + idempotency via KV, honest per-contact results,
-EmailJS/FormSubmit/mailto fallbacks kept, location default off.
+`src/lib/reachOut.ts`: template-ID allowlist only (no free-form
+subject/message, no client-supplied addresses; note ≤500 chars,
+symptoms allowlisted, location validated/rounded, server-built body
+with 999 footer), verified-user token check mirroring
+`firestore.rules`, server-side resolution from
+`users/{uid}/settings/trustedContacts`, KV required in production
+(unbound → 503) with caps per-user 3/hour + 10/day, per-recipient
+(hashed) 2/day, global 250/day, reserve-before-send idempotency,
+kill-switch env flag, exact-origin CORS (production origin only by
+default), honest per-contact results, EmailJS/FormSubmit/mailto
+fallbacks kept, location default off. KV hashed records TTL ≤48h;
+they are outside individual delete-my-data scope and expire.
 
 Remaining maintainer steps (unchecked = not done yet):
 
