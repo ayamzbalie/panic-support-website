@@ -26,8 +26,10 @@ vi.mock("./context/AppearanceContext", () => ({
   useAppearance: () => ({
     theme: "day",
     fontSize: "normal",
+    accent: "sage",
     setTheme: vi.fn(),
     setFontSize: vi.fn(),
+    setAccent: vi.fn(),
   }),
 }));
 

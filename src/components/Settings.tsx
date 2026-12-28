@@ -5,7 +5,13 @@
 import { clearLocalFeatureData } from '../lib/checkin';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { THEMES, useAppearance, type Theme } from '../context/AppearanceContext';
+import {
+  ACCENTS,
+  THEMES,
+  useAppearance,
+  type Accent,
+  type Theme,
+} from '../context/AppearanceContext';
 import { useLanguage, type StringKey } from '../i18n/LanguageContext';
 import {
   exportUserData,
@@ -101,6 +107,14 @@ import {
 const emergencyContactsStorageKey = (uid: string | null) =>
   `psw_emergency_contacts_${uid ?? 'guest'}`;
 
+/** Accent families (#199): swatch dot previews the family colour;
+    picking applies at once (live preview) via html[data-accent]. */
+const ACCENT_SWATCH: Record<Accent, { dot: string; label: [string, string] }> = {
+  sage: { dot: '#3f7659', label: ['Sage — calm green (default)', 'সেজ — শান্ত সবুজ (ডিফল্ট)'] },
+  ocean: { dot: '#466d86', label: ['Ocean — deep blue', 'ওশান — গভীর নীল'] },
+  clay: { dot: '#846337', label: ['Clay — warm earth', 'ক্লে — উষ্ণ মাটির রঙ'] },
+};
+
 const THEME_SWATCH: Record<Theme, { bg: string; accent: string; labelKey: StringKey }> = {
   day: { bg: '#f7f8f4', accent: '#3f7659', labelKey: 'theme.day' },
   ocean: { bg: '#eef5f5', accent: '#257a72', labelKey: 'theme.ocean' },
@@ -159,7 +173,8 @@ export default function Settings({
   onSignIn?: () => void;
 } = {}) {
   const { user, logOut, updateNickname, deleteAccount } = useAuth();
-  const { theme, fontSize, setTheme, setFontSize } = useAppearance();
+  const { theme, fontSize, accent, setTheme, setFontSize, setAccent } =
+    useAppearance();
   const { t, tr, language } = useLanguage();
   const uid = user?.uid ?? null;
   const { enabled: syncedSettings, error: syncError } = useSyncedSettings(uid);
@@ -1571,6 +1586,42 @@ export default function Settings({
                         {t(swatch.labelKey)}
                       </span>
                       {selected && <IconCheck className="h-4 w-4 shrink-0 text-glow-300" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+            <fieldset className="mb-5">
+              <legend className="mb-2 text-sm font-medium text-mist-300">
+                {tr('Accent colour', 'অ্যাকসেন্ট রঙ')}
+              </legend>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {ACCENTS.map((option) => {
+                  const swatch = ACCENT_SWATCH[option];
+                  const selected = accent === option;
+                  return (
+                    <button
+                      key={option}
+                      type="button"
+                      onClick={() => setAccent(option)}
+                      aria-pressed={selected}
+                      className={`flex min-h-14 items-center gap-3 rounded-2xl p-3 text-left transition-colors ${
+                        selected
+                          ? 'border-2 border-glow-400 bg-glow-500/12'
+                          : 'border border-night-600/70 bg-night-950/50 hover:border-glow-400/40 hover:bg-night-900/70'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="h-8 w-8 shrink-0 rounded-full border-2 border-night-600/60"
+                        style={{ background: swatch.dot }}
+                      />
+                      <span className="flex-1 text-sm font-medium leading-snug text-mist-100">
+                        {tr(swatch.label[0], swatch.label[1])}
+                      </span>
+                      {selected && (
+                        <IconCheck className="h-4 w-4 shrink-0 text-glow-300" />
+                      )}
                     </button>
                   );
                 })}
