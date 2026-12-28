@@ -208,7 +208,7 @@ describe('SoundGarden', () => {
         <select aria-label="Choice">
           <option value="1">One</option>
         </select>
-        <div aria-label="Editor" contentEditable suppressContentEditableWarning />
+        <div aria-label="Editor" role="textbox" contentEditable suppressContentEditableWarning />
       </>,
     );
     for (const label of ['Name', 'Note', 'Choice', 'Editor']) {
