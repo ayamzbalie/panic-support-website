@@ -390,6 +390,7 @@ export async function sendAutoEmail(
       ? readWorkerEndpoint()
       : options.workerEndpoint;
 
+  let workerFailureDetail: string | undefined;
   if (workerEndpoint && input.contactId && input.worker && options.getIdToken) {
     const idToken = await options.getIdToken().catch(() => null);
     if (idToken) {
@@ -405,19 +406,32 @@ export async function sendAutoEmail(
       if (attempt.kind === 'sent' || attempt.kind === 'unconfirmed') {
         return attempt.result;
       }
-      // Definitive worker failure: fall through to EmailJS/FormSubmit.
+      // Definitive worker failure: fall through to EmailJS/FormSubmit,
+      // but keep the safe category (e.g. brevo_http_400) so a slow
+      // fallback timeout does not mask the root cause.
+      if (attempt.result.status === 'failed') {
+        workerFailureDetail = attempt.result.detail;
+      }
     }
   }
 
+  const withWorkerDetail = (result: AutoEmailResult): AutoEmailResult =>
+    result.status === 'failed' && workerFailureDetail && !result.detail
+      ? { ...result, detail: `worker:${workerFailureDetail}` }
+      : result;
   if (emailJs) {
     const viaEmailJs = await sendViaEmailJs(input, emailJs, fetchFn, timeoutMs);
     if (viaEmailJs.status === 'sent') return viaEmailJs;
     // Whatever FormSubmit answers is the final, most actionable state
     // (sent / activation-needed / failed) — the EmailJS failure alone
     // must not mask it.
-    return sendViaFormSubmit(input, fetchFn, timeoutMs, options.pageUrl);
+    return withWorkerDetail(
+      await sendViaFormSubmit(input, fetchFn, timeoutMs, options.pageUrl),
+    );
   }
-  return sendViaFormSubmit(input, fetchFn, timeoutMs, options.pageUrl);
+  return withWorkerDetail(
+    await sendViaFormSubmit(input, fetchFn, timeoutMs, options.pageUrl),
+  );
 }
 
 export interface ContactAutoEmailResult {
