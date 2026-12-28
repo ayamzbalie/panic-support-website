@@ -523,6 +523,16 @@ export const LOCAL_STORES: readonly LocalStore[] = [
     clearOnLogout: false,
   },
   {
+    // AI Bangla summaries of latest articles, cached by article id:
+    // public-content cache like the one above, never exported.
+    id: 'latestArticlesBnCache',
+    kind: 'device-only',
+    key: () => 'psw_latest_articles_bn_v1',
+    exportable: false,
+    clearOnWipe: true,
+    clearOnLogout: false,
+  },
+  {
     // Guest motivational-note preferences (components/MotivationalNotes):
     // same guest-only pattern as the safety plan above.
     id: 'guestMotivationalNotes',
