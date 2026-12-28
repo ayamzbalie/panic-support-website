@@ -73,7 +73,9 @@ describe('ThoughtJournal quick check-in & CBT validation', () => {
     ];
     const { container } = render(<ThoughtJournal />);
     expect(screen.getByText(long).closest('p')).toHaveClass('wrap-anywhere');
-    expect(screen.getByText(url).closest('p')).toHaveClass('wrap-anywhere');
+    expect(
+      screen.getByText((content) => content.includes(url)).closest('p'),
+    ).toHaveClass('wrap-anywhere');
     expect(screen.getByText(`${long}z`)).toHaveClass('wrap-anywhere');
     // Situation, thought, balanced response and next action all wrap.
     expect(
