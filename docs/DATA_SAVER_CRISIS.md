@@ -59,7 +59,9 @@ precaches per asset with bounded retry (#516) and validates the
 crisis page/script bodies before storing them for the same reason
 (an SPA-shell body is never stored; a network failure is critical), the shell cache version was bumped so pre-fix caches are
 dropped on activate, and hosting sends `no-store` for
-`/crisis.html`/`/crisis.js`.
+`/crisis.html`/`/crisis.js`. An already-controlling pre-fix worker
+cannot be retroactively changed: the guard takes effect once the new
+worker activates (update prompt accepted, or all tabs closed).
 
 ## 2G test method (manual evidence)
 
