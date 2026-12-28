@@ -47,6 +47,7 @@ import {
 } from './lib/pinLock';
 import { isAdminLocation } from './lib/admin';
 import { isAboutLocation } from './lib/aboutRoute';
+import { isShareLocation, wantsPanicDeepLink } from './lib/appRoutes';
 import { readGuestMode, writeGuestMode } from './lib/guestMode';
 import GuestSignInPrompt from './components/GuestSignInPrompt';
 import { runScreenTransition, skipScreenTransition } from './lib/viewTransition';
@@ -89,35 +90,10 @@ function LoadingFallback() {
   );
 }
 
-/**
- * Installed-app shortcut / shared link (/?panic=1 or #panic): open Calm
- * space immediately, before auth resolves and with no sign-in or AI —
- * the precached PanicMode chunk is what makes this work offline.
- * Guest rendering only, so no personal card/plan can leak pre-auth.
- */
-function wantsPanicDeepLink(): boolean {
-  try {
-    return (
-      new URLSearchParams(window.location.search).get('panic') === '1' ||
-      window.location.hash === '#panic'
-    );
-  } catch {
-    return false;
-  }
-}
-
 const PANIC_INTENT_KEY = 'psw_panic_intent';
 
 function readPanicIntent(): boolean {
   try { return sessionStorage.getItem(PANIC_INTENT_KEY) === '1'; } catch { return false; }
-}
-
-function isShareLocation(): boolean {
-  try {
-    return window.location.hash.startsWith('#share=');
-  } catch {
-    return false;
-  }
 }
 
 function Shell() {
