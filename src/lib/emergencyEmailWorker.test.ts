@@ -164,7 +164,11 @@ const b64url = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const b64json = (obj: unknown) => b64url(new TextEncoder().encode(JSON.stringify(obj)));
 
-async function makeToken(overrides: Record<string, unknown> = {}, kid = 'test-kid') {
+let kidCounter = 0;
+async function makeToken(
+  overrides: Record<string, unknown> = {},
+  kid = `test-kid-${(kidCounter += 1)}`,
+) {
   const pair = await crypto.subtle.generateKey(
     { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
     true,
