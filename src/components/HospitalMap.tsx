@@ -31,6 +31,11 @@ import { clusterMarkers } from '../lib/hospitalClusters';
  * no zoom can separate them. Sparse results render exactly as before.
  */
 
+function cssToken(name: string, fallback: string): string {
+  if (typeof document === 'undefined') return fallback;
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+}
+
 export interface HospitalMapLocation extends GeoPoint {
   accuracy?: number;
 }
@@ -202,7 +207,7 @@ export function HospitalMap({
         tiles.addTo(map);
         userLayerRef.current = L.layerGroup().addTo(map);
         routeLineRef.current = L.polyline([], {
-          color: '#1976d2',
+          color: cssToken('--map-user-accent', '#1976d2'),
           weight: 5,
           opacity: 0.9,
           lineCap: 'round',
@@ -287,10 +292,10 @@ export function HospitalMap({
     if (location.accuracy && location.accuracy > 30) {
       L.circle([location.latitude, location.longitude], {
         radius: location.accuracy,
-        color: '#1976d2',
+        color: cssToken('--map-user-accent', '#1976d2'),
         weight: 1,
         opacity: 0.5,
-        fillColor: '#1976d2',
+        fillColor: cssToken('--map-user-accent', '#1976d2'),
         fillOpacity: 0.12,
         interactive: false,
       }).addTo(userLayerRef.current);
@@ -592,7 +597,10 @@ export function HospitalMap({
       ),
     );
     line.setStyle({
-      color: routePath.source === 'osrm-route' ? '#1976d2' : '#8a8f98',
+      color:
+        routePath.source === 'osrm-route'
+          ? cssToken('--map-user-accent', '#1976d2')
+          : cssToken('--map-route-fallback', '#6b7280'),
     });
   }, [ready, routePath, selectedId]);
 
@@ -683,14 +691,14 @@ export function HospitalMap({
         <button
           type="button"
           onClick={recenter}
-          className="absolute left-3 top-3 z-[500] flex min-h-11 items-center gap-2 rounded-full border border-night-700/60 bg-white/95 px-4 text-sm font-medium text-[#1d2b24] shadow-md"
+          className="absolute left-3 top-3 z-[500] flex min-h-11 items-center gap-2 rounded-full border border-night-700/60 bg-[var(--map-overlay-bg)] px-4 text-sm font-medium text-[var(--map-overlay-fg)] shadow-md"
         >
           <span
             aria-hidden="true"
             className="relative grid h-4 w-4 place-items-center"
           >
-            <span className="absolute h-4 w-4 rounded-full border-2 border-[#1976d2]" />
-            <span className="h-1.5 w-1.5 rounded-full bg-[#1976d2]" />
+            <span className="absolute h-4 w-4 rounded-full border-2 border-[var(--map-user-accent)]" />
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--map-user-accent)]" />
           </span>
           {tr('My location', 'আমার লোকেশন')}
         </button>
