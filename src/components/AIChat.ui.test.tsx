@@ -72,6 +72,39 @@ describe('AIChat transcript and model selector', () => {
     expect(screen.getAllByText('Reflection companion')).toHaveLength(1);
   });
 
+  it('wraps long unbroken text in saved, pending and unsaved user bubbles (#191)', async () => {
+    const long = `https://example.com/${'a'.repeat(200)}`;
+    collection.items = [
+      { id: 'u', role: 'user', content: long, createdAt: 1 },
+    ];
+    const { unmount } = render(<AIChat onSettings={() => undefined} />);
+    expect(screen.getByText(long)).toHaveClass('wrap-anywhere');
+    unmount();
+
+    collection.items = [];
+    vi.mocked(addItem).mockClear();
+    vi.mocked(addItem).mockRejectedValueOnce(new Error('offline'));
+    render(<AIChat onSettings={() => undefined} />);
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'Choose keyless AI model' }),
+      { target: { value: 'local:cbt-coach' } },
+    );
+    fireEvent.change(screen.getByLabelText('Chat message'), {
+      target: { value: long },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    // While the reply is pending, the user's own bubble must not force
+    // horizontal scrolling on a narrow phone.
+    expect(
+      screen.getByTestId('pending-user-message').firstElementChild,
+    ).toHaveClass('wrap-anywhere');
+
+    // Same for the unsaved bubble kept on screen when saving fails.
+    const unsaved = await screen.findByTestId('unsaved-user-message');
+    expect(unsaved.firstElementChild).toHaveClass('wrap-anywhere');
+  });
+
   it('shows a Send key on mobile keyboards', () => {
     render(<AIChat onSettings={() => undefined} />);
     expect(screen.getByLabelText('Chat message')).toHaveAttribute(
