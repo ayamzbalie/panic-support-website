@@ -104,11 +104,31 @@ export async function sendViaWorker(
   // 409 = same idempotency key already in flight: the original may
   // still send, so never fall back to another provider.
   // Per-recipient Brevo timeout: may already have sent — never fall back.
+  // Keep the safe error category as detail (allowlisted shape only,
+  // never arbitrary Worker strings) so failures are diagnosable.
+  const safeDetail = (v: unknown): string | undefined =>
+    typeof v === 'string' && /^[a-z0-9_]{1,80}$/.test(v) ? v : undefined;
   if (mine?.status === 'unconfirmed') {
-    return { kind: 'unconfirmed', result: { status: 'failed', reason: 'timeout' } };
+    const detail = safeDetail(mine.error);
+    return {
+      kind: 'unconfirmed',
+      result: {
+        status: 'failed',
+        reason: 'timeout',
+        ...(detail ? { detail } : {}),
+      },
+    };
   }
   if (response.status === 409) {
-    return { kind: 'unconfirmed', result: { status: 'failed', reason: 'unconfirmed' } };
+    const detail = safeDetail(payload?.error);
+    return {
+      kind: 'unconfirmed',
+      result: {
+        status: 'failed',
+        reason: 'unconfirmed',
+        ...(detail ? { detail } : {}),
+      },
+    };
   }
   // Definitive answers (401/403/400/429/502/503 or a per-contact
   // failure) mean the Worker did not send: safe to fall back.
@@ -119,11 +139,9 @@ export async function sendViaWorker(
         status: 'failed',
         reason: 'rejected',
         detail:
-          typeof mine?.error === 'string'
-            ? mine.error
-            : typeof payload?.error === 'string'
-              ? payload.error
-              : `Worker HTTP ${response.status}`,
+          safeDetail(mine?.error) ??
+          safeDetail(payload?.error) ??
+          `Worker HTTP ${response.status}`,
       },
     };
   }
