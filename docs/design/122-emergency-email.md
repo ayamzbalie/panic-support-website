@@ -130,3 +130,24 @@ Remaining maintainer steps (unchecked = not done yet):
       `firebase.json` CSP `connect-src`, then deploy the app
 - [ ] Test send to maintainer's own inbox first, then one real
       trusted contact with their knowledge; close #122 only after
+
+
+Timeout semantics: client waits 30s for the Worker path (15s for
+EmailJS/FormSubmit). Worker upstream fetches time out at JWKS 5s,
+Firestore 5s, Brevo 10s. Idempotency is peeked before loading
+contacts, so a replay returns stored results (or 409 in-flight)
+even if Firestore is down. For a new key, a Firestore timeout is
+definitive (nothing sent, caps not yet reserved — contact
+resolution happens before reserve) so the client may fall back.
+Any Brevo throw (timeout or network) or Brevo 5xx is per-recipient
+`unconfirmed`: the email may have been accepted, so the client
+must NOT fall back (no double-send); Brevo 4xx/429 is a definitive
+`failed`. Caps stay consumed with no refund, and replaying the
+same idempotency key returns the stored result without
+re-POSTing Brevo. Recipients send with bounded parallelism (3)
+and results stay distinct (sent / unconfirmed / failed). Budget
+math: worst case JWKS 5s (+5s refetch) + Firestore 5s + Brevo
+ceil(10/3)=4 rounds x 10s = up to ~55s, which can exceed the
+client's 30s wait; the client then reports unconfirmed (never
+falls back) and the stored result is replayable by key. No
+sensitive data is logged; stage names only.

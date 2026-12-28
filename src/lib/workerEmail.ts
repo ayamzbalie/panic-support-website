@@ -103,6 +103,10 @@ export async function sendViaWorker(
   }
   // 409 = same idempotency key already in flight: the original may
   // still send, so never fall back to another provider.
+  // Per-recipient Brevo timeout: may already have sent — never fall back.
+  if (mine?.status === 'unconfirmed') {
+    return { kind: 'unconfirmed', result: { status: 'failed', reason: 'timeout' } };
+  }
   if (response.status === 409) {
     return { kind: 'unconfirmed', result: { status: 'failed', reason: 'unconfirmed' } };
   }

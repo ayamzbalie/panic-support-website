@@ -10,6 +10,7 @@ import {
   readWorkerEndpoint,
   sendAutoEmail,
   sendAutoEmailToContacts,
+  WORKER_TIMEOUT_MS,
 } from './reachOut';
 import { isValidEmail } from './trustedContacts';
 
@@ -383,7 +384,7 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
     expect(url).toBe(endpoint);
     expect(
       (init.headers as Record<string, string>).Authorization,
-    ).toBe('Bearer id-token');
+    ).toBe('Bearer ' + 'id-token');
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     expect(body.contactIds).toEqual(['c1']);
     expect(body.templateId).toBe('panic');
@@ -436,6 +437,86 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
     });
     expect(result).toEqual({ status: 'failed', reason: 'network' });
     expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not fall back on per-recipient Brevo timeout (unconfirmed)', async () => {
+    const fetchFn = vi.fn(async () =>
+      jsonResponse({
+        results: [
+          { contactId: 'c1', status: 'unconfirmed', provider: 'brevo', error: 'brevo_timeout' },
+        ],
+      }),
+    );
+    const result = await sendAutoEmail(workerInput, {
+      fetchFn: fetchFn as unknown as typeof fetch,
+      emailJsConfig: null,
+      workerEndpoint: endpoint,
+      getIdToken,
+    });
+    expect(result).toEqual({ status: 'failed', reason: 'timeout' });
+    expect(fetchFn).toHaveBeenCalledTimes(1); // zero fallback sends
+  });
+
+  it.each(['brevo_unconfirmed', 'brevo_http_503'])(
+    'does not fall back on per-recipient unconfirmed (%s)',
+    async (error) => {
+      const fetchFn = vi.fn(async () =>
+        jsonResponse({
+          results: [{ contactId: 'c1', status: 'unconfirmed', provider: 'brevo', error }],
+        }),
+      );
+      const result = await sendAutoEmail(workerInput, {
+        fetchFn: fetchFn as unknown as typeof fetch,
+        emailJsConfig: null,
+        workerEndpoint: endpoint,
+        getIdToken,
+      });
+      expect(result.status).toBe('failed');
+      expect(fetchFn).toHaveBeenCalledTimes(1); // zero fallback sends
+    },
+  );
+
+  it('worker timeout budget is 30s, double the 15s fallback default', () => {
+    expect(WORKER_TIMEOUT_MS).toBe(30_000);
+  });
+
+  it('fallback timeout preserves safe worker error category (brevo_http_*)', async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          results: [
+            {
+              contactId: 'c1',
+              status: 'failed',
+              provider: 'brevo',
+              error: 'brevo_http_400',
+            },
+          ],
+        }),
+      )
+      .mockImplementationOnce(
+        (...args: unknown[]) =>
+          new Promise<Response>((resolve, reject) => {
+            void resolve;
+            const init = args[1] as RequestInit | undefined;
+            init?.signal?.addEventListener('abort', () =>
+              reject(new DOMException('Aborted', 'AbortError')),
+            );
+          }),
+      );
+    const result = await sendAutoEmail(workerInput, {
+      fetchFn: fetchFn as unknown as typeof fetch,
+      emailJsConfig: null,
+      workerEndpoint: endpoint,
+      getIdToken,
+      timeoutMs: 5,
+    });
+    expect(result).toEqual({
+      status: 'failed',
+      reason: 'timeout',
+      detail: 'worker:brevo_http_400',
+    });
   });
 
   it('skips the worker without a token or contact ID (guest path unchanged)', async () => {
