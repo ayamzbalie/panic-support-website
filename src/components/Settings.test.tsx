@@ -960,6 +960,7 @@ describe('appearance + language single source of truth', () => {
     expect(JSON.parse(localStorage.getItem('psw_appearance') ?? '{}')).toEqual({
       theme: 'ocean',
       fontSize: 'larger',
+      accent: 'sage',
     });
 
     localStorage.setItem(
