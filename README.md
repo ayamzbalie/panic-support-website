@@ -51,7 +51,7 @@ Panic attacks are terrifying, and in that moment a complicated app is useless. P
 - **🎮 Calm games** — Sound Garden, One-Minute Reset, Worry Balloon, Calm Ripples, Breath Orb, Memory Match, Zen Grid (no scores, no fail states)
 - **💬 AI reflection chat** — supportive chat with voice replies sentence by sentence; keyless free AI or your own OpenRouter key; slow-reply notice with retry; plus an on-device Offline CBT Guide (English/Bangla/Roman Bangla, works with no connection, not AI, stores nothing)
 - **💊 Medicine & routine reminders** — medicine/exercise/breathing reminders with taken/skipped log; signed-in reminders sync privately to your account, guests keep them on this device only
-- **✉️ Reach someone** — call, WhatsApp, SMS or auto-email a trusted person; with FormSubmit the first email to each person is an activation link they must tap once, so your message is only delivered after that (use call/WhatsApp if urgent)
+- **✉️ Reach someone** — call, WhatsApp, SMS or auto-email a trusted person; signed-in auto-email can use a free Brevo-backed Worker when the deployer configures it, otherwise FormSubmit is used and the first email to each person is an activation link they must tap once (use call/WhatsApp if urgent)
 - **🧰 My Toolbox** — pin the coping tools that work for you
 - **📓 Notes & thought records** (sign-in) — CBT-style journaling and reflection
 - **📈 Episode tracker** (sign-in) — log episodes and see patterns over time
@@ -138,7 +138,7 @@ Firestore security rules have emulator-based tests (`npm run test:rules`, needs 
 - Emergency contacts are AES-GCM-encrypted on your device; if you sign in, your trusted contacts also sync to your private Firestore account data (the on-device cache stays encrypted) so phone and desktop match
 - Your OpenRouter key stays on this device by default; only if you turn on "Sync key across devices" does it also sync to your private Firestore account data (`users/{uid}/settings/openrouter`)
 - AI chat sends your messages to the provider you pick (free keyless AI or your own OpenRouter key); the Offline CBT Guide never leaves your device
-- "Reach someone" auto-email passes through FormSubmit (or EmailJS if configured); hospital routing sends your location to OpenStreetMap/OSRM only when you open the map
+- "Reach someone" auto-email passes through the configured free Brevo Worker for signed-in users, otherwise FormSubmit (or EmailJS if configured); hospital routing sends your location to OpenStreetMap/OSRM only when you open the map
 - Firebase App Check (reCAPTCHA) is initialised in the client, but enforcement is not yet enabled in the Firebase console, so it does not currently block requests; no ads and no data is sold
 - The Firebase web config in the client is public by design; real protection comes from Firestore rules
 - No paid services required
@@ -168,18 +168,18 @@ npx -y firebase-tools@15.39.0 deploy --only hosting
 
 ### Automatic emergency email (optional)
 
-There is no custom backend server (Firebase Auth/Firestore/Hosting only), so
-an email app password or SMTP secret must never be stored in the app, an
-admin form, or Firestore — anything shipped to the browser is public. To
-enable automatic email to trusted contacts, the deployer sets the EmailJS
-build environment variables from `.env.example`
-(`VITE_EMAILJS_SERVICE_ID`, `VITE_EMAILJS_TEMPLATE_ID`,
-`VITE_EMAILJS_PUBLIC_KEY`; the public key is publishable, not a secret) and
-sets the EmailJS template's "To Email" field to `{{to_email}}`. Without
-them, the FormSubmit fallback is used and each recipient activates once via
-an email link. The UI only reports an email as sent when the provider
-confirms it. Server-side email with a real secret would need Firebase
-Functions + Secret Manager and a maintainer decision on the billing plan.
+Auto-email never puts an email secret in the browser. Three paths, in
+order: (1) a free Cloudflare Worker + Brevo path for signed-in users
+(`worker/emergency-email/`, no per-recipient activation) when the
+deployer sets the public `VITE_EMERGENCY_EMAIL_ENDPOINT` build variable
+and adds the exact Worker host to the `firebase.json` CSP — the Brevo
+API key lives only as a Worker secret; setup steps are in
+`worker/emergency-email/README.md` and it is not deployed until the
+maintainer completes them. (2) EmailJS when its `VITE_EMAILJS_*`
+variables from `.env.example` are set (public key is publishable; the
+template's "To Email" must be `{{to_email}}`). (3) FormSubmit fallback,
+where each recipient activates once via an email link. The UI only
+reports an email as sent when the provider confirms it.
 
 ## License
 
