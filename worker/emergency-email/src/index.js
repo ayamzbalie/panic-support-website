@@ -347,19 +347,34 @@ async function bumpCounter(kv, key, cap, ttlSeconds) {
  * Returns { state: 'reserved'|'duplicate'|'in_progress'|'rate_limited',
  * idemKey?, duplicateResults? }.
  */
-export async function reserveSend(kv, uid, idempotencyKey, now = new Date()) {
+/**
+ * Peek the idempotency record WITHOUT reserving caps. Must run
+ * before loading contacts: a replay (stored results or in-flight)
+ * must return/409 even if Firestore is down, otherwise a definitive
+ * contacts failure would make the client fall back and duplicate a
+ * send that already happened (or is happening).
+ */
+export async function peekIdempotency(kv, uid, idempotencyKey) {
   const uidHash = (await sha256Hex(uid)).slice(0, 32);
   const idemKey = `idem:${uidHash}:${await sha256Hex(idempotencyKey)}`;
   const previous = await kv.get(idemKey);
-  if (previous) {
-    try {
-      const parsed = JSON.parse(previous);
-      if (parsed?.state === 'done' && Array.isArray(parsed.results)) {
-        return { state: 'duplicate', duplicateResults: parsed.results };
-      }
-    } catch { /* fall through to in-progress */ }
-    return { state: 'in_progress' };
+  if (!previous) return { state: 'new', idemKey, uidHash };
+  try {
+    const parsed = JSON.parse(previous);
+    if (parsed?.state === 'done' && Array.isArray(parsed.results)) {
+      return { state: 'duplicate', duplicateResults: parsed.results, idemKey, uidHash };
+    }
+  } catch { /* fall through to in-progress */ }
+  return { state: 'in_progress', idemKey, uidHash };
+}
+
+export async function reserveSend(kv, uid, idempotencyKey, now = new Date(), peeked = null) {
+  const peek = peeked ?? (await peekIdempotency(kv, uid, idempotencyKey));
+  if (peek.state === 'duplicate') {
+    return { state: 'duplicate', duplicateResults: peek.duplicateResults };
   }
+  if (peek.state === 'in_progress') return { state: 'in_progress' };
+  const { uidHash, idemKey } = peek;
   const iso = now.toISOString();
   const hourKey = `rl:u:${uidHash}:h:${iso.slice(0, 13)}`;
   const dayKey = `rl:u:${uidHash}:d:${iso.slice(0, 10)}`;
@@ -421,7 +436,12 @@ async function fetchJwks(fetchFn, force = false) {
     return null; // JWKS timeout/network: definitive, nothing sent yet.
   }
   if (!res.ok) return null;
-  const jwks = await res.json();
+  let jwks;
+  try {
+    jwks = await res.json();
+  } catch {
+    return null; // JWKS body timeout/parse: definitive, nothing sent.
+  }
   jwksCache = { keys: jwks.keys ?? [], fetchedAt: Date.now() };
   return jwksCache.keys;
 }
@@ -554,13 +574,15 @@ export async function sendViaBrevo(
     body: JSON.stringify(payload),
     });
   } catch (error) {
-    // Timeout after the request left: Brevo may have accepted it.
-    // Unconfirmed, never a definitive failure (no client fallback,
-    // no double-send). Caps stay consumed; no refund.
-    if (isTimeoutError(error)) {
-      return { status: 'unconfirmed', provider: 'brevo', error: 'brevo_timeout' };
-    }
-    throw error;
+    // ANY throw after the request left (timeout, network reset, DNS):
+    // Brevo may have accepted it. Unconfirmed, never a definitive
+    // failure (no client fallback, no double-send). Caps stay
+    // consumed; no refund.
+    return {
+      status: 'unconfirmed',
+      provider: 'brevo',
+      error: isTimeoutError(error) ? 'brevo_timeout' : 'brevo_unconfirmed',
+    };
   }
   // Never echo Brevo error bodies/messages (may contain account or
   // recipient detail). Surface only HTTP status + Brevo error code
@@ -575,8 +597,11 @@ export async function sendViaBrevo(
   } catch { /* non-JSON error body: status only */ }
   // Stage + status category only; never message/recipient/secret.
   console.error(`stage=brevo_send error=brevo_http_${res.status}${code}`);
+  // 5xx: Brevo-side failure, acceptance unknown -> unconfirmed, no
+  // client fallback. 4xx/429: definitive rejection -> failed, the
+  // client may safely fall back.
   return {
-    status: 'failed',
+    status: res.status >= 500 ? 'unconfirmed' : 'failed',
     provider: 'brevo',
     error: `brevo_http_${res.status}${code}`,
   };
@@ -646,9 +671,28 @@ export async function handleRequest(request, env = {}, deps = {}) {
   if (!validated.ok) return jsonResponse({ error: validated.error }, 400, cors);
   const value = validated.value;
 
-  // Resolve contacts BEFORE reserving caps/idempotency: a JWKS or
-  // Firestore timeout here is definitive (nothing sent, no caps
-  // consumed) and the client may safely fall back.
+  // Peek idempotency BEFORE loading contacts: a replay returns its
+  // stored results (or 409 in-flight) even if Firestore is down, so
+  // a contacts failure can never make the client fall back and
+  // duplicate an already-sent/in-flight alert.
+  let peeked = null;
+  if (kv) {
+    peeked = await peekIdempotency(kv, caller.uid, value.idempotencyKey);
+    if (peeked.state === 'duplicate') {
+      return jsonResponse(
+        { results: peeked.duplicateResults, duplicate: true },
+        200,
+        cors,
+      );
+    }
+    if (peeked.state === 'in_progress') {
+      return jsonResponse({ error: 'duplicate_in_progress' }, 409, cors);
+    }
+  }
+
+  // Resolve contacts BEFORE reserving caps: a Firestore timeout here
+  // is definitive (nothing sent, no caps consumed) and the client
+  // may safely fall back. Only a brand-new key reaches this point.
   let savedContacts;
   try {
     savedContacts = await loadSavedContacts(projectId, caller.uid, idToken, fetchFn);
@@ -659,7 +703,9 @@ export async function handleRequest(request, env = {}, deps = {}) {
 
   let reservation = { state: 'reserved', idemKey: null };
   if (kv) {
-    reservation = await reserveSend(kv, caller.uid, value.idempotencyKey);
+    reservation = await reserveSend(
+      kv, caller.uid, value.idempotencyKey, new Date(), peeked,
+    );
     if (reservation.state === 'duplicate') {
       return jsonResponse(
         { results: reservation.duplicateResults, duplicate: true },
@@ -718,11 +764,12 @@ export async function handleRequest(request, env = {}, deps = {}) {
       );
       return { contactId: recipient.contactId, ...sent };
     } catch {
+      // Unexpected throw around the Brevo call: acceptance unknown.
       return {
         contactId: recipient.contactId,
-        status: 'failed',
+        status: 'unconfirmed',
         provider: 'brevo',
-        error: 'brevo_unreachable',
+        error: 'brevo_unconfirmed',
       };
     }
   }

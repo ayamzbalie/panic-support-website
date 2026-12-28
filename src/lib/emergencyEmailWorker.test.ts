@@ -254,6 +254,8 @@ describe('verifyFirebaseIdToken', () => {
 async function harness(opts: {
   brevoStatus?: number;
   brevoTimeout?: boolean;
+  brevoThrow?: boolean;
+  firestoreTimeoutAfterFirst?: boolean;
   firestoreOk?: boolean;
   firestoreTimeout?: boolean;
   env?: Record<string, unknown>;
@@ -264,7 +266,11 @@ async function harness(opts: {
     calls.push({ url: String(url), init });
     if (new URL(String(url)).hostname === 'www.googleapis.com') return jwksFetch();
     if (new URL(String(url)).hostname === 'firestore.googleapis.com') {
-      if (opts.firestoreTimeout) {
+      if (
+        opts.firestoreTimeout ||
+        (opts.firestoreTimeoutAfterFirst &&
+          calls.filter((c) => new URL(c.url).hostname === 'firestore.googleapis.com').length > 1)
+      ) {
         throw new DOMException('timed out', 'TimeoutError');
       }
       if (opts.firestoreOk === false) {
@@ -286,6 +292,9 @@ async function harness(opts: {
     if (new URL(String(url)).hostname === 'api.brevo.com') {
       if (opts.brevoTimeout) {
         throw new DOMException('timed out', 'TimeoutError');
+      }
+      if (opts.brevoThrow) {
+        throw new TypeError('network reset');
       }
       const status = opts.brevoStatus ?? 201;
       return {
@@ -456,6 +465,73 @@ describe('handleRequest', () => {
     });
     expect(h.calls.length).toBeGreaterThanOrEqual(2); // JWKS may be cached
     for (const c of h.calls) expect(c.init?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('Brevo non-timeout throw: unconfirmed, never definitive', async () => {
+    const h = await harness({ brevoThrow: true });
+    const res = await handleRequest(h.request(), h.env, {
+      fetchFn: h.fetchFn as unknown as typeof fetch,
+    });
+    const body = (await res.json()) as { results: unknown[] };
+    expect(body.results).toEqual([
+      { contactId: 'c1', status: 'unconfirmed', provider: 'brevo', error: 'brevo_unconfirmed' },
+    ]);
+  });
+
+  it.each([500, 502, 503])('Brevo HTTP %s is unconfirmed (acceptance unknown)', async (status) => {
+    const h = await harness({ brevoStatus: status });
+    const res = await handleRequest(h.request(), h.env, {
+      fetchFn: h.fetchFn as unknown as typeof fetch,
+    });
+    const body = (await res.json()) as { results: Array<Record<string, string>> };
+    expect(body.results[0].status).toBe('unconfirmed');
+    expect(body.results[0].error).toBe(`brevo_http_${status}_missing_parameter`);
+  });
+
+  it('replay returns stored results even when Firestore times out (no fallback duplicate)', async () => {
+    const h = await harness({ firestoreTimeoutAfterFirst: true });
+    const deps = { fetchFn: h.fetchFn as unknown as typeof fetch };
+    const first = await handleRequest(h.request(), h.env, deps);
+    expect(first.status).toBe(200);
+    const replay = await handleRequest(h.request(), h.env, deps);
+    expect(replay.status).toBe(200);
+    const body = (await replay.json()) as { duplicate?: boolean; results: unknown[] };
+    expect(body.duplicate).toBe(true);
+    expect(body.results).toEqual([
+      { contactId: 'c1', status: 'sent', provider: 'brevo' },
+    ]);
+    expect(brevoCalls(h.calls)).toHaveLength(1);
+  });
+
+  it('in-flight key returns 409 even when Firestore times out', async () => {
+    const kv = fakeKv();
+    await reserveSend(kv, 'uid1', 'test-key-123');
+    const h = await harness({
+      firestoreTimeout: true,
+      env: { RATE_LIMIT_KV: kv },
+    });
+    const res = await handleRequest(h.request(), h.env, {
+      fetchFn: h.fetchFn as unknown as typeof fetch,
+    });
+    expect(res.status).toBe(409);
+    expect(brevoCalls(h.calls)).toHaveLength(0);
+  });
+
+  it('htmlContent escapes script/quote/amp in note', async () => {
+    const h = await harness();
+    await handleRequest(
+      h.request({ ...validBody, note: '<script>alert("x")</script> & \'y\'' }),
+      h.env,
+      { fetchFn: h.fetchFn as unknown as typeof fetch },
+    );
+    const payload = JSON.parse(String(brevoCalls(h.calls)[0].init?.body)) as {
+      htmlContent: string;
+    };
+    expect(payload.htmlContent).not.toContain('<script');
+    expect(payload.htmlContent).toContain('&lt;script&gt;');
+    expect(payload.htmlContent).toContain('&quot;x&quot;');
+    expect(payload.htmlContent).toContain('&amp;');
+    expect(payload.htmlContent).toContain('&#39;y&#39;');
   });
 
   it.each([400, 401, 429])('Brevo HTTP %s is a per-contact failure, no error echo', async (status) => {

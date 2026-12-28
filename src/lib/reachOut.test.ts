@@ -457,6 +457,25 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
     expect(fetchFn).toHaveBeenCalledTimes(1); // zero fallback sends
   });
 
+  it.each(['brevo_unconfirmed', 'brevo_http_503'])(
+    'does not fall back on per-recipient unconfirmed (%s)',
+    async (error) => {
+      const fetchFn = vi.fn(async () =>
+        jsonResponse({
+          results: [{ contactId: 'c1', status: 'unconfirmed', provider: 'brevo', error }],
+        }),
+      );
+      const result = await sendAutoEmail(workerInput, {
+        fetchFn: fetchFn as unknown as typeof fetch,
+        emailJsConfig: null,
+        workerEndpoint: endpoint,
+        getIdToken,
+      });
+      expect(result.status).toBe('failed');
+      expect(fetchFn).toHaveBeenCalledTimes(1); // zero fallback sends
+    },
+  );
+
   it('worker timeout budget is 30s, double the 15s fallback default', () => {
     expect(WORKER_TIMEOUT_MS).toBe(30_000);
   });
