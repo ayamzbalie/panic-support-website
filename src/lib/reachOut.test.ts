@@ -363,7 +363,7 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
       }),
     );
     const result = await sendAutoEmail(workerInput, {
-      fetchFn,
+      fetchFn: fetchFn as unknown as typeof fetch,
       emailJsConfig: null,
       workerEndpoint: endpoint,
       getIdToken,
@@ -406,7 +406,7 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
       )
       .mockResolvedValueOnce(jsonResponse({ success: 'true' }));
     const result = await sendAutoEmail(workerInput, {
-      fetchFn,
+      fetchFn: fetchFn as unknown as typeof fetch,
       emailJsConfig: null,
       workerEndpoint: endpoint,
       getIdToken,
@@ -420,7 +420,7 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
       throw new TypeError('offline');
     });
     const result = await sendAutoEmail(workerInput, {
-      fetchFn,
+      fetchFn: fetchFn as unknown as typeof fetch,
       emailJsConfig: null,
       workerEndpoint: endpoint,
       getIdToken,
@@ -432,7 +432,7 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
   it('skips the worker without a token or contact ID (guest path unchanged)', async () => {
     const fetchFn = vi.fn(async () => jsonResponse({ success: 'true' }));
     const noToken = await sendAutoEmail(workerInput, {
-      fetchFn,
+      fetchFn: fetchFn as unknown as typeof fetch,
       emailJsConfig: null,
       workerEndpoint: endpoint,
       getIdToken: async () => null,
