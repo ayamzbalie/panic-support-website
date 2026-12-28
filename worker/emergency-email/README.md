@@ -59,6 +59,13 @@ a PR, or any file in this repo** — it goes only into the Worker secret.
    - GitHub repo → Settings → Secrets and variables → Actions →
      Variables: add `VITE_EMERGENCY_EMAIL_ENDPOINT` = the Worker URL.
      (It is a public URL, not a secret.)
+   - Pass it into the deploy build: in
+     `.github/workflows/firebase-hosting-merge.yml`, under the
+     `npm run build` step add
+     `env: { VITE_EMERGENCY_EMAIL_ENDPOINT: "${{ vars.VITE_EMERGENCY_EMAIL_ENDPOINT }}" }`
+     (this PR could not edit workflow files — GitHub App permission —
+     so this one maintainer edit is required, or the variable never
+     reaches the build).
    - Add the **exact** Worker host to `connect-src` in `firebase.json`
      (never a `*.workers.dev` wildcard), e.g.
      `https://panic-emergency-email.<your-subdomain>.workers.dev`.
