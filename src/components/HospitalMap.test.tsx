@@ -30,13 +30,31 @@ const state = vi.hoisted(() => ({
 
 vi.mock('leaflet/dist/leaflet.css', () => ({}));
 vi.mock('leaflet', () => {
-  const layer = () => ({
-    addTo: vi.fn().mockReturnThis(),
-    clearLayers: vi.fn(),
-    on: vi.fn().mockReturnThis(),
-    setLatLngs: vi.fn(),
-    setStyle: vi.fn(),
-  });
+  const layer = () => {
+    const group: {
+      __markers: MockMarker[];
+      addTo: ReturnType<typeof vi.fn>;
+      clearLayers: () => void;
+      on: ReturnType<typeof vi.fn>;
+      setLatLngs: ReturnType<typeof vi.fn>;
+      setStyle: ReturnType<typeof vi.fn>;
+    } = {
+      __markers: [],
+      addTo: vi.fn().mockReturnThis(),
+      // Mirror Leaflet: clearing a layer group removes its markers, so
+      // rebuilds on zoom/selection replace rather than accumulate.
+      clearLayers: () => {
+        state.markers = state.markers.filter(
+          (m) => !group.__markers.includes(m),
+        );
+        group.__markers = [];
+      },
+      on: vi.fn().mockReturnThis(),
+      setLatLngs: vi.fn(),
+      setStyle: vi.fn(),
+    };
+    return group;
+  };
   const map = {
     attributionControl: { setPrefix: vi.fn() },
     fitBounds: state.fitBounds,
@@ -67,7 +85,10 @@ vi.mock('leaflet', () => {
             openPopup: vi.fn(),
           };
           const api = {
-            addTo: vi.fn().mockReturnThis(),
+            addTo: (target: { __markers?: MockMarker[] }) => {
+              target.__markers?.push(marker);
+              return api;
+            },
             on: (event: string, cb: () => void) => {
               marker.handlers[event] = cb;
               return api;
@@ -183,7 +204,6 @@ describe('HospitalMap marker clustering (#431)', () => {
     );
 
     // Zooming in separates the pair into their numbered markers.
-    const before = state.markers.length;
     state.zoom = 17;
     act(() => state.mapHandlers.zoomend());
     await waitFor(() =>
@@ -192,12 +212,10 @@ describe('HospitalMap marker clustering (#431)', () => {
         '0',
       ),
     );
-    const rebuilt = state.markers
-      .slice(before)
-      .filter((m) => m.options.icon?.className !== 'hospital-map-user-icon');
-    expect(rebuilt.map((m) => m.options.title)).toEqual([
+    expect(hospitalMarkers().map((m) => m.options.title)).toEqual([
       '1. Alpha Hospital',
       '2. Beta Hospital',
+      '3. Far Hospital',
     ]);
   });
 
