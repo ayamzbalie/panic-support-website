@@ -454,7 +454,7 @@ describe('handleRequest', () => {
     await handleRequest(h.request(), h.env, {
       fetchFn: h.fetchFn as unknown as typeof fetch,
     });
-    expect(h.calls.length).toBeGreaterThanOrEqual(3);
+    expect(h.calls.length).toBeGreaterThanOrEqual(2); // JWKS may be cached
     for (const c of h.calls) expect(c.init?.signal).toBeInstanceOf(AbortSignal);
   });
 
