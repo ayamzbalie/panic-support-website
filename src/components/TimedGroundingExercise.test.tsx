@@ -20,10 +20,10 @@ describe('TimedGroundingExercise', () => {
     expect(screen.getAllByText(/Notice 5 things you can see\./).length).toBeGreaterThan(0);
     act(() => { vi.advanceTimersByTime(60_000); });
     fireEvent.click(screen.getByRole('button', { name: 'Do it again' }));
-    expect(screen.getAllByText(/colours or shapes of 5 things/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/colours of 5 things/).length).toBeGreaterThan(0);
     act(() => { vi.advanceTimersByTime(60_000); });
     fireEvent.click(screen.getByRole('button', { name: 'Do it again' }));
-    expect(screen.getAllByText(/Rest your eyes on 5 things/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/near and far/).length).toBeGreaterThan(0);
     act(() => { vi.advanceTimersByTime(60_000); });
     fireEvent.click(screen.getByRole('button', { name: 'Do it again' }));
     // Rotation wraps back to the original wording.

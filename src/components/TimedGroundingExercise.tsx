@@ -7,51 +7,34 @@ import { useEffect, useRef, useState } from 'react';
 import { GhostButton, PrimaryButton } from './ui';
 import { useLanguage } from '../i18n/LanguageContext';
 
-// Three gentle wordings per sense (the original plus two variants added for
-// issue #173). Each run of the exercise rotates to the next wording, so
-// repeating it does not always show the exact same prompts. Wording stays
-// descriptive only — no medical claims and no diagnosing.
+// Original wording plus two gentle variants per sense (#173); each repeat
+// run rotates wording. Descriptive only — no medical claims.
 const STEPS = [
-  {
-    count: 5, sense: 'see', duration: 15,
-    prompts: [
-      { en: 'Notice 5 things you can see.', bn: 'দেখতে পাওয়া 5টি জিনিস লক্ষ করুন।' },
-      { en: 'Look around slowly. Notice the colours or shapes of 5 things you can see.', bn: 'ধীরে চারপাশে তাকান। দেখতে পাওয়া 5টি জিনিসের রং বা আকার লক্ষ করুন।' },
-      { en: 'Rest your eyes on 5 things you can see, some near and some farther away.', bn: 'কাছের ও দূরের মিলিয়ে, দেখতে পাওয়া 5টি জিনিসে একে একে চোখ রাখুন।' },
-    ],
-  },
-  {
-    count: 4, sense: 'feel', duration: 12,
-    prompts: [
-      { en: 'Notice 4 things you can feel.', bn: 'অনুভব করতে পারা 4টি জিনিস লক্ষ করুন।' },
-      { en: 'Notice 4 places where your body touches the chair, floor, or your clothing.', bn: 'চেয়ার, মেঝে বা পোশাকের সঙ্গে শরীরের স্পর্শ লাগছে এমন 4টি জায়গা লক্ষ করুন।' },
-      { en: 'Notice the temperature or texture of 4 things you can feel right now.', bn: 'এই মুহূর্তে অনুভব করতে পারা 4টি জিনিসের তাপমাত্রা বা স্পর্শের ধরন লক্ষ করুন।' },
-    ],
-  },
-  {
-    count: 3, sense: 'hear', duration: 12,
-    prompts: [
-      { en: 'Notice 3 sounds you can hear.', bn: 'শুনতে পাওয়া 3টি শব্দ লক্ষ করুন।' },
-      { en: 'Listen for 3 sounds, near or far. There is no need to judge them.', bn: 'কাছের বা দূরের 3টি শব্দ শুনুন। সেগুলো ভালো না খারাপ, তা বিচার করার দরকার নেই।' },
-      { en: 'Notice 3 layers of sound around you, one at a time.', bn: 'চারপাশের শব্দের 3টি স্তর একে একে লক্ষ করুন।' },
-    ],
-  },
-  {
-    count: 2, sense: 'smell', duration: 11,
-    prompts: [
-      { en: 'Notice 2 things you can smell, or fresh air.', bn: 'গন্ধ পাওয়া 2টি জিনিস, অথবা তাজা বাতাস লক্ষ করুন।' },
-      { en: 'Notice 2 scents around you, or simply the air as you breathe.', bn: 'চারপাশের 2টি গন্ধ লক্ষ করুন, অথবা শ্বাসের সঙ্গে আসা বাতাসটুকুই লক্ষ করুন।' },
-      { en: 'Breathe normally and notice 2 smells. If there are none, fresh air is enough.', bn: 'স্বাভাবিকভাবে শ্বাস নিন এবং 2টি গন্ধ লক্ষ করুন। গন্ধ না থাকলে তাজা বাতাসই যথেষ্ট।' },
-    ],
-  },
-  {
-    count: 1, sense: 'taste', duration: 10,
-    prompts: [
-      { en: 'Notice 1 thing you can taste, or sip water.', bn: 'স্বাদ পাওয়া 1টি জিনিস লক্ষ করুন, অথবা পানি খান।' },
-      { en: 'Notice 1 taste in your mouth right now, or take a small sip of water if it is nearby.', bn: 'এই মুহূর্তে মুখের 1টি স্বাদ লক্ষ করুন, অথবা কাছে থাকলে অল্প পানি খান।' },
-      { en: 'Notice 1 taste, or the coolness of water or air in your mouth.', bn: '1টি স্বাদ লক্ষ করুন, অথবা মুখে পানি বা বাতাসের ঠান্ডা ভাবটা লক্ষ করুন।' },
-    ],
-  },
+  { count: 5, sense: 'see', duration: 15, prompts: [
+    ['Notice 5 things you can see.', 'দেখতে পাওয়া 5টি জিনিস লক্ষ করুন।'],
+    ['Notice the colours of 5 things you can see.', 'দেখতে পাওয়া 5টি জিনিসের রং লক্ষ করুন।'],
+    ['Notice 5 things you can see, near and far.', 'কাছের ও দূরের 5টি জিনিস লক্ষ করুন।'],
+  ] },
+  { count: 4, sense: 'feel', duration: 12, prompts: [
+    ['Notice 4 things you can feel.', 'অনুভব করতে পারা 4টি জিনিস লক্ষ করুন।'],
+    ['Notice 4 places your body touches something.', 'শরীরের স্পর্শ লাগছে এমন 4টি জায়গা লক্ষ করুন।'],
+    ['Notice the texture of 4 things you can feel.', 'অনুভব করা 4টি জিনিসের স্পর্শ লক্ষ করুন।'],
+  ] },
+  { count: 3, sense: 'hear', duration: 12, prompts: [
+    ['Notice 3 sounds you can hear.', 'শুনতে পাওয়া 3টি শব্দ লক্ষ করুন।'],
+    ['Listen for 3 sounds, near or far.', 'কাছের বা দূরের 3টি শব্দ শুনুন।'],
+    ['Notice 3 layers of sound around you.', 'চারপাশের শব্দের 3টি স্তর লক্ষ করুন।'],
+  ] },
+  { count: 2, sense: 'smell', duration: 11, prompts: [
+    ['Notice 2 things you can smell, or fresh air.', 'গন্ধ পাওয়া 2টি জিনিস, অথবা তাজা বাতাস লক্ষ করুন।'],
+    ['Notice 2 scents, or the air you breathe.', '2টি গন্ধ, অথবা শ্বাসের বাতাস লক্ষ করুন।'],
+    ['Notice 2 smells. Fresh air is enough.', '2টি গন্ধ লক্ষ করুন। তাজা বাতাসই যথেষ্ট।'],
+  ] },
+  { count: 1, sense: 'taste', duration: 10, prompts: [
+    ['Notice 1 thing you can taste, or sip water.', 'স্বাদ পাওয়া 1টি জিনিস লক্ষ করুন, অথবা পানি খান।'],
+    ['Notice 1 taste, or sip water nearby.', '1টি স্বাদ লক্ষ করুন, অথবা কাছে থাকলে পানি খান।'],
+    ['Notice 1 taste, or cool air in your mouth.', '1টি স্বাদ, অথবা মুখে ঠান্ডা বাতাস লক্ষ করুন।'],
+  ] },
 ] as const;
 
 type Status = 'ready' | 'running' | 'paused' | 'finished';
@@ -125,7 +108,7 @@ export default function TimedGroundingExercise({
           ? tr('Grounding exercise finished. Well done.', 'গ্রাউন্ডিং অনুশীলন শেষ হয়েছে। খুব ভালো।')
           : status === 'ready'
             ? ''
-            : tr(`${step.count} things you can ${step.sense}. ${prompt.en}`, prompt.bn)}
+            : tr(`${step.count} things you can ${step.sense}. ${prompt[0]}`, prompt[1])}
       </span>
       {status === 'ready' && (
         <PrimaryButton onClick={start}>{tr('Start 60-second exercise', '60-সেকেন্ডের অনুশীলন শুরু করুন')}</PrimaryButton>
@@ -134,7 +117,7 @@ export default function TimedGroundingExercise({
         <>
           <p aria-hidden="true" className="mb-1 font-mono text-3xl text-glow-300">{clock}</p>
           <p className="mb-4 leading-relaxed text-mist-100">
-            {step.count} — {tr(prompt.en, prompt.bn)}
+            {step.count} — {tr(prompt[0], prompt[1])}
           </p>
           <div className="flex gap-2">
             {status === 'running'
