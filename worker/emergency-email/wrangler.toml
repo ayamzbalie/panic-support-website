@@ -11,6 +11,18 @@ compatibility_date = "2025-01-01"
 workers_dev = true
 keep_vars = true
 
+# Persist Workers Logs across deploys (dashboard-only enablement is
+# wiped by the next Git deploy). Stage+category logs only.
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
 [vars]
 FIREBASE_PROJECT_ID = "anotherpanicattack"
 # BREVO_SENDER_EMAIL: set in the Cloudflare dashboard (variable),

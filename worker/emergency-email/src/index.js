@@ -138,6 +138,30 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const stripCrLf = (value) => String(value).replace(/[\r\n]+/g, ' ').trim();
 
+// Stage + category only; never recipient/message/token/secret.
+export function logFailure(stage, category) {
+  console.error(`stage=${stage} error=${category}`);
+}
+
+/**
+ * Brevo requires headers.idempotencyKey to be a UUID. Derive a
+ * deterministic v4-shaped UUID per recipient from
+ * SHA-256(idempotencyKey + ':' + contactId): same retry -> same
+ * UUID (Brevo dedupes), different recipient -> different UUID, and
+ * the contactId (which may embed an email) never leaves the Worker.
+ */
+export async function brevoIdempotencyUuid(idempotencyKey, contactId) {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(`${idempotencyKey}:${contactId}`),
+  );
+  const bytes = new Uint8Array(digest).slice(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
+  bytes[8] = (bytes[8] & 0x3f) | 0x80; // variant 10xx
+  const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export async function sha256Hex(value) {
   const digest = await crypto.subtle.digest(
     'SHA-256',
@@ -578,11 +602,9 @@ export async function sendViaBrevo(
     // Brevo may have accepted it. Unconfirmed, never a definitive
     // failure (no client fallback, no double-send). Caps stay
     // consumed; no refund.
-    return {
-      status: 'unconfirmed',
-      provider: 'brevo',
-      error: isTimeoutError(error) ? 'brevo_timeout' : 'brevo_unconfirmed',
-    };
+    const category = isTimeoutError(error) ? 'brevo_timeout' : 'brevo_unconfirmed';
+    logFailure('brevo_send', category);
+    return { status: 'unconfirmed', provider: 'brevo', error: category };
   }
   // Never echo Brevo error bodies/messages (may contain account or
   // recipient detail). Surface only HTTP status + Brevo error code
@@ -596,7 +618,7 @@ export async function sendViaBrevo(
     }
   } catch { /* non-JSON error body: status only */ }
   // Stage + status category only; never message/recipient/secret.
-  console.error(`stage=brevo_send error=brevo_http_${res.status}${code}`);
+  logFailure('brevo_send', `brevo_http_${res.status}${code}`);
   // 5xx: Brevo-side failure, acceptance unknown -> unconfirmed, no
   // client fallback. 4xx/429: definitive rejection -> failed, the
   // client may safely fall back.
@@ -638,16 +660,19 @@ export async function handleRequest(request, env = {}, deps = {}) {
   if (request.method !== 'POST') {
     return jsonResponse({ error: 'method_not_allowed' }, 405, cors);
   }
-  if (!cors) return jsonResponse({ error: 'origin_not_allowed' }, 403, null);
+  if (!cors) { logFailure('cors', 'origin_not_allowed'); return jsonResponse({ error: 'origin_not_allowed' }, 403, null); }
 
   if (env.EMERGENCY_EMAIL_DISABLED === 'true') {
+    logFailure('config', 'email_disabled');
     return jsonResponse({ error: 'email_disabled' }, 503, cors);
   }
   const kv = env.RATE_LIMIT_KV ?? null;
   if (!kv && env.ALLOW_UNBOUND_KV_DEV !== 'true') {
+    logFailure('config', 'kv_unbound');
     return jsonResponse({ error: 'email_not_configured' }, 503, cors);
   }
   if (!env.BREVO_API_KEY || !env.BREVO_SENDER_EMAIL) {
+    logFailure('config', 'brevo_not_configured');
     return jsonResponse({ error: 'email_not_configured' }, 503, cors);
   }
 
@@ -659,16 +684,17 @@ export async function handleRequest(request, env = {}, deps = {}) {
   const caller = idToken
     ? await verifyFirebaseIdToken(idToken, projectId, { fetchFn })
     : null;
-  if (!caller) return jsonResponse({ error: 'unauthenticated' }, 401, cors);
+  if (!caller) { logFailure('auth', 'unauthenticated'); return jsonResponse({ error: 'unauthenticated' }, 401, cors); }
 
   let body;
   try {
     body = await request.json();
   } catch {
+    logFailure('validate', 'invalid_json');
     return jsonResponse({ error: 'invalid_json' }, 400, cors);
   }
   const validated = validateBody(body);
-  if (!validated.ok) return jsonResponse({ error: validated.error }, 400, cors);
+  if (!validated.ok) { logFailure('validate', validated.error); return jsonResponse({ error: validated.error }, 400, cors); }
   const value = validated.value;
 
   // Peek idempotency BEFORE loading contacts: a replay returns its
@@ -686,6 +712,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
       );
     }
     if (peeked.state === 'in_progress') {
+      logFailure('idempotency', 'duplicate_in_progress');
       return jsonResponse({ error: 'duplicate_in_progress' }, 409, cors);
     }
   }
@@ -697,6 +724,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
   try {
     savedContacts = await loadSavedContacts(projectId, caller.uid, idToken, fetchFn);
   } catch {
+    logFailure('contacts_load', 'contacts_unavailable');
     const results = failedResults(value.contactIds, 'contacts_unavailable');
     return jsonResponse({ error: 'contacts_unavailable', results }, 502, cors);
   }
@@ -714,9 +742,11 @@ export async function handleRequest(request, env = {}, deps = {}) {
       );
     }
     if (reservation.state === 'in_progress') {
+      logFailure('idempotency', 'duplicate_in_progress');
       return jsonResponse({ error: 'duplicate_in_progress' }, 409, cors);
     }
     if (reservation.state === 'rate_limited') {
+      logFailure('rate_limit', 'rate_limited');
       return jsonResponse(
         { error: 'rate_limited', results: failedResults(value.contactIds, 'rate_limited') },
         429,
@@ -735,6 +765,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
   let nextIndex = 0;
   async function sendOne(recipient) {
     if (!recipient.ok) {
+      logFailure('recipient_resolve', recipient.error);
       return {
         contactId: recipient.contactId,
         status: 'failed',
@@ -743,6 +774,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
       };
     }
     if (kv && !(await reserveRecipient(kv, recipient.email))) {
+      logFailure('rate_limit', 'recipient_rate_limited');
       return {
         contactId: recipient.contactId,
         status: 'failed',
@@ -758,12 +790,13 @@ export async function handleRequest(request, env = {}, deps = {}) {
           subject,
           text,
           replyToEmail: caller.email,
-          idempotencyKey: `${value.idempotencyKey}:${recipient.contactId}`,
+          idempotencyKey: await brevoIdempotencyUuid(value.idempotencyKey, recipient.contactId),
         },
         fetchFn,
       );
       return { contactId: recipient.contactId, ...sent };
     } catch {
+      logFailure('brevo_send', 'brevo_unconfirmed');
       // Unexpected throw around the Brevo call: acceptance unknown.
       return {
         contactId: recipient.contactId,

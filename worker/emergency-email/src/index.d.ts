@@ -21,6 +21,11 @@ export const TEMPLATES: Record<
 >;
 export const ALLOWED_SYMPTOMS: string[];
 export function sha256Hex(value: string): Promise<string>;
+export function logFailure(stage: string, category: string): void;
+export function brevoIdempotencyUuid(
+  idempotencyKey: string,
+  contactId: string,
+): Promise<string>;
 export function allowedOrigins(env?: Record<string, unknown>): string[];
 export function corsHeaders(
   origin: string | null,

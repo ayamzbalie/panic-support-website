@@ -356,7 +356,10 @@ describe('handleRequest', () => {
     expect(payload.textContent).toContain('999');
     expect(payload.htmlContent).toContain('999');
     expect(payload.htmlContent).not.toContain('<script');
-    expect(payload.headers.idempotencyKey).toContain('test-key-123');
+    expect(payload.headers.idempotencyKey).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(payload.headers.idempotencyKey).not.toContain('test-key-123');
     expect(log).not.toHaveBeenCalled();
     log.mockRestore();
   });

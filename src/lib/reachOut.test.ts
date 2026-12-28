@@ -453,8 +453,33 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
       workerEndpoint: endpoint,
       getIdToken,
     });
-    expect(result).toEqual({ status: 'failed', reason: 'timeout' });
+    expect(result).toEqual({
+      status: 'failed', reason: 'timeout', detail: 'brevo_timeout',
+    });
     expect(fetchFn).toHaveBeenCalledTimes(1); // zero fallback sends
+  });
+
+  it('unconfirmed detail is allowlist-sanitized (no arbitrary strings)', async () => {
+    const fetchFn = vi.fn(async () =>
+      jsonResponse({
+        results: [
+          {
+            contactId: 'c1',
+            status: 'unconfirmed',
+            provider: 'brevo',
+            error: 'bad detail with spaces@example.com',
+          },
+        ],
+      }),
+    );
+    const result = await sendAutoEmail(workerInput, {
+      fetchFn: fetchFn as unknown as typeof fetch,
+      emailJsConfig: null,
+      workerEndpoint: endpoint,
+      getIdToken,
+    });
+    expect(result).toEqual({ status: 'failed', reason: 'timeout' });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
   });
 
   it.each(['brevo_unconfirmed', 'brevo_http_503'])(
@@ -471,7 +496,9 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
         workerEndpoint: endpoint,
         getIdToken,
       });
-      expect(result.status).toBe('failed');
+      expect(result).toEqual({
+        status: 'failed', reason: 'timeout', detail: error,
+      });
       expect(fetchFn).toHaveBeenCalledTimes(1); // zero fallback sends
     },
   );
