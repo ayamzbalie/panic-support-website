@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import firebaseJsonRaw from '../../firebase.json?raw';
+import emergencyNotificationRaw from '../components/EmergencyNotification.tsx?raw';
 import {
   buildMailtoAllLink,
   buildMailtoLink,
@@ -341,7 +342,11 @@ describe('FormSubmit endpoint + response classification', () => {
 
 describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
   const endpoint = 'https://panic-emergency-email.example.workers.dev';
-  const workerInput = { ...input, contactId: 'c1' };
+  const workerInput = {
+    ...input,
+    contactId: 'c1',
+    worker: { templateId: 'panic' as const, lang: 'en' as const },
+  };
   const getIdToken = async () => 'id-token';
 
   it('readWorkerEndpoint accepts only http(s) URLs', () => {
@@ -381,7 +386,11 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
     ).toBe('Bearer id-token');
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     expect(body.contactIds).toEqual(['c1']);
+    expect(body.templateId).toBe('panic');
     expect(body.idempotencyKey).toBe('test-key-123');
+    // No free-form subject/message, no recipient address (anti-relay).
+    expect(body.subject).toBeUndefined();
+    expect(body.message).toBeUndefined();
     expect(JSON.stringify(body)).not.toContain('mom@example.com');
   });
 
@@ -440,5 +449,145 @@ describe('sendAutoEmail via free Worker/Brevo (configured + signed in)', () => {
     expect(noToken).toEqual({ status: 'sent', provider: 'formsubmit' });
     const [url] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toContain('formsubmit.co');
+  });
+});
+
+describe('Worker classification + fallback safety', () => {
+  const endpoint = 'https://panic-emergency-email.example.workers.dev';
+  const workerInput = {
+    ...input,
+    contactId: 'c1',
+    worker: { templateId: 'panic' as const, lang: 'en' as const },
+  };
+  const getIdToken = async () => 'id-token';
+  const opts = {
+    emailJsConfig: null,
+    workerEndpoint: endpoint,
+    getIdToken,
+  };
+
+  it.each([401, 403, 429, 503])(
+    'falls back on definitive worker HTTP %s',
+    async (status) => {
+      const fetchFn = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse({ error: 'nope' }, status))
+        .mockResolvedValueOnce(jsonResponse({ success: 'true' }));
+      const result = await sendAutoEmail(workerInput, {
+        ...opts,
+        fetchFn: fetchFn as unknown as typeof fetch,
+      });
+      expect(result).toEqual({ status: 'sent', provider: 'formsubmit' });
+      expect(fetchFn).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it('malformed worker 200 is unconfirmed with no fallback (no double-send)', async () => {
+    const fetchFn = vi.fn(async () => jsonResponse({ hello: 'world' }));
+    const result = await sendAutoEmail(workerInput, {
+      ...opts,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+    expect(result).toEqual({ status: 'failed', reason: 'unconfirmed' });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('409 duplicate-in-progress is unconfirmed with no fallback', async () => {
+    const fetchFn = vi.fn(async () =>
+      jsonResponse({ error: 'duplicate_in_progress' }, 409),
+    );
+    const result = await sendAutoEmail(workerInput, {
+      ...opts,
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+    expect(result.status).toBe('failed');
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('getIdToken failure falls back to FormSubmit', async () => {
+    const fetchFn = vi.fn(async () => jsonResponse({ success: 'true' }));
+    const result = await sendAutoEmail(workerInput, {
+      ...opts,
+      fetchFn: fetchFn as unknown as typeof fetch,
+      getIdToken: async () => {
+        throw new Error('no token');
+      },
+    });
+    expect(result).toEqual({ status: 'sent', provider: 'formsubmit' });
+  });
+
+  it('partial per-contact results: worker sent + unknown-ID fallback', async () => {
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === endpoint) {
+        const body = JSON.parse(String(init?.body)) as {
+          contactIds: string[];
+        };
+        return body.contactIds[0] === 'c1'
+          ? jsonResponse({
+              results: [{ contactId: 'c1', status: 'sent', provider: 'brevo' }],
+            })
+          : jsonResponse({
+              results: [
+                {
+                  contactId: 'c2',
+                  status: 'failed',
+                  provider: 'brevo',
+                  error: 'unknown_contact',
+                },
+              ],
+            });
+      }
+      return jsonResponse({ success: 'true' });
+    });
+    const results = await sendAutoEmailToContacts(
+      [
+        { id: 'c1', name: 'Mom', email: 'mom@example.com' },
+        { id: 'c2', name: 'Sara', email: 'sara@example.com' },
+      ],
+      () => ({
+        senderName: 'Abid',
+        subject: input.subject,
+        message: input.message,
+        worker: { templateId: 'panic' as const, lang: 'en' as const },
+      }),
+      { ...opts, fetchFn: fetchFn as unknown as typeof fetch },
+    );
+    expect(results.map((r) => [r.name, r.result])).toEqual([
+      ['Mom', { status: 'sent', provider: 'brevo' }],
+      ['Sara', { status: 'sent', provider: 'formsubmit' }],
+    ]);
+  });
+
+  it('reuses a supplied idempotency key and generates fresh keys otherwise', async () => {
+    const keys: string[] = [];
+    const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+      keys.push(
+        (JSON.parse(String(init?.body)) as { idempotencyKey: string })
+          .idempotencyKey,
+      );
+      return jsonResponse({
+        results: [{ contactId: 'c1', status: 'sent', provider: 'brevo' }],
+      });
+    });
+    const base = { ...opts, fetchFn: fetchFn as unknown as typeof fetch };
+    await sendAutoEmail(workerInput, { ...base, idempotencyKey: 'same-key-123' });
+    await sendAutoEmail(workerInput, { ...base, idempotencyKey: 'same-key-123' });
+    await sendAutoEmail(workerInput, base);
+    await sendAutoEmail(workerInput, base);
+    expect(keys[0]).toBe('same-key-123');
+    expect(keys[1]).toBe('same-key-123');
+    expect(keys[2]).not.toBe(keys[3]);
+  });
+});
+
+describe('Worker privacy copy (EN/BN)', () => {
+  it('names Cloudflare/Brevo processing in both languages, no activation wording', () => {
+    expect(emergencyNotificationRaw).toContain('Cloudflare and the free Brevo');
+    expect(emergencyNotificationRaw).toContain('Cloudflare ও ফ্রি Brevo');
+    const workerCopy = emergencyNotificationRaw.slice(
+      emergencyNotificationRaw.indexOf('workerEmailConfigured && user'),
+      emergencyNotificationRaw.indexOf('emailJsConfigured ?'),
+    );
+    expect(workerCopy.toLowerCase()).not.toContain('activation');
   });
 });
