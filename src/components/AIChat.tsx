@@ -74,6 +74,15 @@ import {
   scrollBehavior,
   scrollContainerToBottom,
 } from '../lib/chatScroll';
+import {
+  MAX_RENDERED_MESSAGES,
+  anchoredScrollTop,
+  buildOffsets,
+  estimateMessageHeight,
+  tailWindow,
+  windowForScroll,
+  type MessageWindow,
+} from '../lib/chatVirtualization';
 import { pickVoice, speakInSentences } from '../lib/speech';
 import {
   CHAT_SEND_RULE,
@@ -749,9 +758,18 @@ export default function AIChat({
   const infoButtonRef = useRef<HTMLButtonElement>(null);
   const [showRail, setShowRail] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  // Render only the latest turns by default (history can grow for years);
-  // "Show earlier" widens the window. Full history still feeds context.
-  const [visibleCount, setVisibleCount] = useState(100);
+  // Virtualized transcript (#335): at most MAX_RENDERED_MESSAGES bubbles
+  // are in the DOM however long the history is; spacers sized from
+  // measured/estimated heights stand in for the rest. Full history
+  // still feeds the model context. `null` = pinned to the tail window.
+  const [scrollWindow, setScrollWindow] = useState<
+    (MessageWindow & { anchorId?: string }) | null
+  >(
+    null,
+  );
+  const [measuredHeights, setMeasuredHeights] = useState(
+    () => new Map<string, number>(),
+  );
 
   const [listening, setListening] = useState(false);
   const [speakReplies, setSpeakReplies] = useState(false);
@@ -900,6 +918,69 @@ export default function AIChat({
     [visibleMessages],
   );
 
+  // Virtualization geometry (#335): measured heights where a bubble
+  // has rendered, content estimates elsewhere.
+  const messageHeights = useMemo(
+    () =>
+      sortedMessages.map(
+        (m) => measuredHeights.get(m.id) ?? estimateMessageHeight(m.content),
+      ),
+    [sortedMessages, measuredHeights],
+  );
+  const messageOffsets = useMemo(
+    () => buildOffsets(messageHeights),
+    [messageHeights],
+  );
+  const messageOffsetsRef = useRef(messageOffsets);
+  const sortedMessagesRef = useRef(sortedMessages);
+  const measuredHeightsRef = useRef(measuredHeights);
+  useEffect(() => {
+    messageOffsetsRef.current = messageOffsets;
+    sortedMessagesRef.current = sortedMessages;
+    measuredHeightsRef.current = measuredHeights;
+  }, [messageOffsets, sortedMessages, measuredHeights]);
+
+  // Measure rendered bubbles; when one above the viewport changes
+  // height, anchor scrollTop by the delta so reading history (or a
+  // streaming reply growing below) never makes the text jump.
+  useEffect(() => {
+    const el = transcriptRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      let changed = false;
+      for (const entry of entries) {
+        const node = entry.target as HTMLElement;
+        const id = node.dataset.virtualId;
+        if (!id) continue;
+        const height = node.offsetHeight;
+        if (height <= 0) continue;
+        const prev = measuredHeightsRef.current.get(id);
+        if (prev !== undefined && Math.abs(prev - height) < 1) continue;
+        measuredHeightsRef.current.set(id, height);
+        changed = true;
+        if (prev !== undefined) {
+          const aboveViewport =
+            node.getBoundingClientRect().bottom <
+            el.getBoundingClientRect().top;
+          if (aboveViewport) {
+            el.scrollTop = anchoredScrollTop({
+              scrollTop: el.scrollTop,
+              heightDeltaAboveViewport: height - prev,
+              stickToBottom: stickToBottomRef.current,
+            });
+          }
+        }
+      }
+      if (changed)
+        setMeasuredHeights(new Map(measuredHeightsRef.current));
+    });
+    el.querySelectorAll('[data-virtual-id]').forEach((node) =>
+      observer.observe(node),
+    );
+    return () => observer.disconnect();
+    // Re-observe when the rendered window changes.
+  }, [scrollWindow, sortedMessages.length]);
+
   // Transcript scrolling: only the container scrolls (never the page —
   // scrollIntoView scrolls every ancestor and yanks the page up on
   // mobile with the keyboard open). Own message always comes into view;
@@ -988,6 +1069,8 @@ export default function AIChat({
       wasNearBottom: stickToBottomRef.current,
     });
     if (action === 'scroll') {
+      // Render the tail window so the newest bubble exists to anchor to.
+      setScrollWindow(null);
       if (grew && crisisReply) {
         requestAnimationFrame(() => {
           if (!anchorCrisisReplyTop()) {
@@ -1025,6 +1108,48 @@ export default function AIChat({
       wasSticking: stickToBottomRef.current,
     });
     if (stickToBottomRef.current) setShowNewMessagePill(false);
+    // Move the virtual window with the reader. Keyboard scrolling the
+    // focused transcript region fires the same scroll events, so
+    // PageUp/Home/End keep working exactly as before.
+    const next = windowForScroll({
+      offsets: messageOffsetsRef.current,
+      scrollTop: el.scrollTop,
+      viewportHeight: el.clientHeight,
+    });
+    setScrollWindow((prev) => {
+      // Never unmount the bubble that currently holds keyboard focus
+      // (e.g. a Copy/Listen button): widen/shift the window to keep it.
+      const focusedId = (
+        document.activeElement?.closest?.('[data-message-id]') as
+          | HTMLElement
+          | null
+          | undefined
+      )?.dataset.messageId;
+      const focusedIndex = focusedId
+        ? sortedMessagesRef.current.findIndex((m) => m.id === focusedId)
+        : -1;
+      let { start, end } = next;
+      if (focusedIndex >= 0 && (focusedIndex < start || focusedIndex >= end)) {
+        if (focusedIndex < start) {
+          end = Math.min(
+            sortedMessagesRef.current.length,
+            focusedIndex + MAX_RENDERED_MESSAGES,
+          );
+          start = Math.max(0, end - MAX_RENDERED_MESSAGES);
+        } else {
+          start = focusedIndex - MAX_RENDERED_MESSAGES + 1;
+          end = focusedIndex + 1;
+        }
+      }
+      // Pinned to the bottom → tail window follows new messages. During
+      // a programmatic smooth scroll far from the bottom, let the
+      // window follow scrollTop instead of showing blank spacer.
+      const nearBottom =
+        el.scrollHeight - el.scrollTop - el.clientHeight < 240;
+      if (stickToBottomRef.current && nearBottom) return null;
+      if (prev && prev.start === start && prev.end === end) return prev;
+      return { start, end, anchorId: sortedMessagesRef.current[start]?.id };
+    });
   };
 
   // A genuine gesture means the reader is taking over: cancel the
@@ -1085,6 +1210,7 @@ export default function AIChat({
 
   const jumpToLatest = () => {
     stickToBottomRef.current = true;
+    setScrollWindow(null);
     setShowNewMessagePill(false);
     scrollToBottomGuarded();
   };
@@ -1871,14 +1997,35 @@ export default function AIChat({
     }
     return undefined;
   }, [sortedMessages]);
-  const renderedMessages = useMemo(
-    () =>
-      sortedMessages.length > visibleCount
-        ? sortedMessages.slice(-visibleCount)
-        : sortedMessages,
-    [sortedMessages, visibleCount],
+  const activeWindow: MessageWindow = (() => {
+    const count = sortedMessages.length;
+    if (!scrollWindow) return tailWindow(count);
+    const size = Math.min(
+      MAX_RENDERED_MESSAGES,
+      Math.max(0, scrollWindow.end - scrollWindow.start),
+    );
+    // Anchor to a message id so prepended history shifts the window
+    // with the reader's place instead of jumping.
+    const anchorIndex = scrollWindow.anchorId
+      ? sortedMessages.findIndex((m) => m.id === scrollWindow.anchorId)
+      : -1;
+    const wantedStart = anchorIndex >= 0 ? anchorIndex : scrollWindow.start;
+    const start = Math.min(
+      Math.max(0, wantedStart),
+      Math.max(0, count - size),
+    );
+    return { start, end: Math.min(count, start + size) };
+  })();
+  const renderedMessages = sortedMessages.slice(
+    activeWindow.start,
+    activeWindow.end,
   );
-  const hiddenCount = sortedMessages.length - renderedMessages.length;
+  const topSpacerHeight = messageOffsets[activeWindow.start] ?? 0;
+  const bottomSpacerHeight = Math.max(
+    0,
+    (messageOffsets[messageOffsets.length - 1] ?? 0) -
+      (messageOffsets[activeWindow.end] ?? 0),
+  );
   const crisisEmphasis = [input, pendingUserText, lastUserText ?? ''].some(
     (text) =>
       text.trim().length > 0 &&
@@ -2202,11 +2349,17 @@ export default function AIChat({
               onWheel={cancelProgrammaticScrollGuard}
               onTouchMove={cancelProgrammaticScrollGuard}
               onPointerDown={cancelProgrammaticScrollGuard}
+              onKeyDown={(e) => {
+                if (
+                  ['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key)
+                )
+                  cancelProgrammaticScrollGuard();
+              }}
               data-testid="chat-transcript"
               role="region"
               aria-label={t('chat.conversation')}
               tabIndex={0}
-              className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden focus-visible:-outline-offset-2! sm:px-6 sm:py-3"
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 [overflow-anchor:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden focus-visible:-outline-offset-2! sm:px-6 sm:py-3"
             >
               <div className="mx-auto w-full max-w-[56rem] space-y-3">
                 {sortedMessages.length === 0 && !loading && (
@@ -2262,27 +2415,28 @@ export default function AIChat({
                   </div>
                 )}
 
-                {hiddenCount > 0 && (
-                  <div className="flex justify-center">
-                    <button
-                      type="button"
-                      onClick={() => setVisibleCount((n) => n + 100)}
-                      className="min-h-11 rounded-full border border-night-700 px-4 text-[13px] font-medium text-mist-300 hover:text-mist-50"
-                    >
-                      {tr(
-                        `Show earlier messages (${hiddenCount} more)`,
-                        `আগের বার্তাগুলো দেখুন (আরও ${hiddenCount}টি)`,
-                      )}
-                    </button>
-                  </div>
+                {topSpacerHeight > 0 && (
+                  <div
+                    aria-hidden="true"
+                    data-testid="transcript-top-spacer"
+                    style={{ height: topSpacerHeight, marginTop: 0 }}
+                  />
                 )}
 
-                {renderedMessages.map((m) => {
+                {renderedMessages.map((m, windowIndex) => {
                   const isLast =
                     m.id === sortedMessages[sortedMessages.length - 1]?.id;
                   return (
-                    <ChatMessageBubble
+                    <div
                       key={m.id}
+                      data-virtual-id={m.id}
+                      data-virtual-index={activeWindow.start + windowIndex}
+                      aria-setsize={sortedMessages.length}
+                      aria-posinset={activeWindow.start + windowIndex + 1}
+                      className="pb-3"
+                      style={{ marginTop: 0 }}
+                    >
+                    <ChatMessageBubble
                       message={m}
                       isSpeaking={speakingId === m.id}
                       copied={copiedId === m.id}
@@ -2300,8 +2454,17 @@ export default function AIChat({
                           : undefined
                       }
                     />
+                    </div>
                   );
                 })}
+
+                {bottomSpacerHeight > 0 && (
+                  <div
+                    aria-hidden="true"
+                    data-testid="transcript-bottom-spacer"
+                    style={{ height: bottomSpacerHeight, marginTop: 0 }}
+                  />
+                )}
 
                 {sending && pendingUserText && (
                   <div
