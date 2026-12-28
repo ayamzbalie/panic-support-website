@@ -49,6 +49,8 @@
  * offer the mailto/SMS/WhatsApp/share fallbacks below).
  */
 import type { TrustedContact } from '../types';
+import type { WorkerEmailFields } from './workerEmail';
+export type { WorkerEmailFields } from './workerEmail';
 import {
   cleanTelNumber,
   cleanWhatsAppDigits,
@@ -89,6 +91,8 @@ export interface AutoEmailInput {
   senderEmail?: string;
   subject: string;
   message: string;
+  /** Structured fields for the Worker/Brevo path; absent = skip it. */
+  worker?: WorkerEmailFields;
 }
 
 export interface EmailJsConfig {
@@ -351,97 +355,12 @@ async function sendViaFormSubmit(
 }
 
 
-type WorkerAttempt =
-  | { kind: 'sent'; result: AutoEmailResult }
-  | { kind: 'definitive-failure'; result: AutoEmailResult }
-  | { kind: 'unconfirmed'; result: AutoEmailResult };
-
 function newIdempotencyKey(): string {
   try {
     return crypto.randomUUID();
   } catch {
     return `psw-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   }
-}
-
-/**
- * One Worker/Brevo attempt for one saved contact. The client sends the
- * contact ID only; the Worker resolves the saved email server-side.
- * "Definitive" failures (the Worker answered and did not send) may
- * fall back to EmailJS/FormSubmit; network/timeout/unconfirmed may
- * not, to avoid duplicating a panic email that actually went through.
- */
-async function sendViaWorker(
-  input: AutoEmailInput,
-  endpoint: string,
-  idToken: string,
-  fetchFn: typeof fetch,
-  timeoutMs: number,
-  idempotencyKey: string,
-): Promise<WorkerAttempt> {
-  let response: Response;
-  try {
-    response = await fetchWithTimeout(
-      fetchFn,
-      endpoint,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          contactIds: [input.contactId],
-          subject: input.subject,
-          message: input.message,
-          senderName: input.senderName,
-          idempotencyKey,
-        }),
-      },
-      timeoutMs,
-    );
-  } catch (error) {
-    return {
-      kind: 'unconfirmed',
-      result: {
-        status: 'failed',
-        reason: isAbortError(error) ? 'timeout' : 'network',
-      },
-    };
-  }
-  const raw = (await response.text?.().catch(() => '')) ?? '';
-  let payload: {
-    error?: unknown;
-    results?: Array<{ contactId?: unknown; status?: unknown; error?: unknown }>;
-  } | null;
-  try {
-    payload = JSON.parse(raw) as typeof payload;
-  } catch {
-    payload = null;
-  }
-  const mine = payload?.results?.find((r) => r.contactId === input.contactId);
-  if (response.ok && mine?.status === 'sent') {
-    return { kind: 'sent', result: { status: 'sent', provider: 'brevo' } };
-  }
-  if (mine?.status === 'failed' || (!response.ok && payload?.error)) {
-    return {
-      kind: 'definitive-failure',
-      result: {
-        status: 'failed',
-        reason: 'rejected',
-        detail:
-          typeof mine?.error === 'string'
-            ? mine.error
-            : typeof payload?.error === 'string'
-              ? payload.error
-              : `Worker HTTP ${response.status}`,
-      },
-    };
-  }
-  return {
-    kind: 'unconfirmed',
-    result: { status: 'failed', reason: 'unconfirmed' },
-  };
 }
 
 /**
@@ -469,7 +388,7 @@ export async function sendAutoEmail(
       ? readWorkerEndpoint()
       : options.workerEndpoint;
 
-  if (workerEndpoint && input.contactId && options.getIdToken) {
+  if (workerEndpoint && input.contactId && input.worker && options.getIdToken) {
     let idToken: string | null = null;
     try {
       idToken = await options.getIdToken();
@@ -477,6 +396,7 @@ export async function sendAutoEmail(
       idToken = null;
     }
     if (idToken) {
+      const { sendViaWorker } = await import('./workerEmail');
       const attempt = await sendViaWorker(
         input,
         workerEndpoint,
