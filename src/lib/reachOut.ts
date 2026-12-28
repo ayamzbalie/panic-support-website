@@ -389,12 +389,7 @@ export async function sendAutoEmail(
       : options.workerEndpoint;
 
   if (workerEndpoint && input.contactId && input.worker && options.getIdToken) {
-    let idToken: string | null = null;
-    try {
-      idToken = await options.getIdToken();
-    } catch {
-      idToken = null;
-    }
+    const idToken = await options.getIdToken().catch(() => null);
     if (idToken) {
       const { sendViaWorker } = await import('./workerEmail');
       const attempt = await sendViaWorker(
