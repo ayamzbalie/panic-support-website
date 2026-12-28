@@ -1070,3 +1070,179 @@ html.screen-transition::view-transition-new(screen) {
     overflow-wrap: anywhere;
   }
 }
+
+/* Forced-colors (Windows High Contrast) support (#186).
+   In this mode the browser replaces author colours with the user's system
+   palette and drops backgrounds/shadows, so boundaries and states that
+   were conveyed by tint or shadow alone would vanish. Everything below
+   is scoped to the media query: normal appearance is unchanged.
+   We deliberately do NOT use `forced-color-adjust: none` anywhere —
+   the user's chosen palette always wins; emergency actions stay
+   identifiable by their "999" text/icon plus a heavier border and
+   underline, not by red colour alone. */
+@media (forced-colors: active) {
+  /* Decorative ambient gradients carry no information. */
+  .ambient {
+    display: none;
+  }
+
+  /* Buttons and button-like controls keep a visible boundary. */
+  button,
+  [role="button"],
+  summary {
+    border: 1px solid ButtonText;
+    box-shadow: none;
+  }
+  button:disabled,
+  [role="button"][aria-disabled="true"] {
+    border-color: GrayText;
+    color: GrayText;
+  }
+
+  /* Cards, glass surfaces, dialogs and the tab dock: hairline theme
+     borders and shadows disappear in forced-colors, so restate them
+     with a system colour. */
+  .card-surface,
+  .glass,
+  .glass-dock,
+  dialog,
+  [role="dialog"],
+  details {
+    border: 1px solid CanvasText;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  /* Form fields. */
+  input,
+  textarea,
+  select {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    border: 1px solid CanvasText;
+  }
+  input[type="range"],
+  progress,
+  meter {
+    border: 1px solid CanvasText;
+  }
+
+  /* Badges / pills / chips rendered as bordered rounded spans, and
+     highlighted text that was marked by background alone. */
+  span[class*="rounded-full"][class*="border"],
+  span[class*="rounded-2xl"][class*="border"] {
+    border: 1px solid CanvasText;
+  }
+  .mark {
+    background: none;
+    text-decoration: underline;
+  }
+
+  /* Selected / active state must not rely on background tint:
+     outline + underline in system colours. Covers the tab bar
+     (aria-current), in-page tabs (aria-selected), toggle pills and
+     chips (aria-pressed) and radio-style options (aria-checked). */
+  [aria-current="page"],
+  [aria-selected="true"],
+  [aria-pressed="true"],
+  [aria-checked="true"] {
+    outline: 2px solid CanvasText;
+    outline-offset: -2px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  /* Switch: track border always; when on, the knob is a solid
+     system-colour disc so on/off reads by shape + position. */
+  [role="switch"] > span {
+    border: 1px solid ButtonText;
+    background: Canvas;
+  }
+  [role="switch"][aria-checked="true"] > span > span {
+    background: CanvasText;
+  }
+
+  /* Emergency / primary actions identifiable without colour:
+     heavier border + underline; the visible 999 text and phone
+     icon remain the primary cue. */
+  a[href^="tel:999"],
+  a[href^="tel:"] {
+    border: 2px solid ButtonText;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    font-weight: 700;
+  }
+
+  /* Links and keyboard focus in system colours. */
+  a {
+    color: LinkText;
+  }
+  :focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+  ::selection {
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  /* Breathing shapes: gradient orbs become outlined circles so the
+     inhale/exhale scale animation still reads as a shape. */
+  .breathing-orb,
+  .breathe-ring,
+  .about-orb {
+    border: 2px solid CanvasText;
+    background: Canvas;
+    box-shadow: none;
+  }
+  .breathing-halo {
+    border: 1px dashed CanvasText;
+    background: none;
+  }
+
+  /* Calm games: floating orbs, ripple blooms and worry balloons
+     keep an outline (and their text) instead of a colour blob. */
+  .float-orb,
+  .ripple-bloom,
+  .worry-balloon {
+    border: 2px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+
+  /* Hospital map markers: numbered discs keep a boundary; the
+     selected marker gets an outline instead of a coloured ring. */
+  .hospital-map-marker,
+  .hospital-map-user-dot {
+    border: 2px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    box-shadow: none;
+  }
+  .hospital-map-marker.is-selected {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+  .hospital-route-line {
+    filter: none;
+  }
+
+  /* Responsive data-table cards (narrow phones). */
+  .responsive-data-table tbody tr,
+  .responsive-data-table tbody th[scope="row"],
+  .responsive-data-table tbody td {
+    border-color: CanvasText;
+  }
+}
