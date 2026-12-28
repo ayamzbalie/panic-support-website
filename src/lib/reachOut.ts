@@ -1,9 +1,17 @@
 /**
  * Reach a trusted friend/family member — auto-email plus fallbacks.
  *
- * Auto-email without a backend or any secret, as far as that honestly
- * goes:
+ * Auto-email paths, in order:
  *
+ * 0. Free Worker + Brevo (only when VITE_EMERGENCY_EMAIL_ENDPOINT is
+ *    configured AND the user is signed in): POST contact IDs + the
+ *    Firebase ID token to worker/emergency-email, which resolves the
+ *    saved trusted-contact emails server-side and sends via Brevo.
+ *    No per-recipient activation, no secret in the client. On a
+ *    definitive worker failure the chain below still runs; on a
+ *    network/timeout/unconfirmed worker result it does NOT, because
+ *    the email may already have been sent and a second provider would
+ *    duplicate a panic email.
  * 1. EmailJS (only when configured): if VITE_EMAILJS_SERVICE_ID,
  *    VITE_EMAILJS_TEMPLATE_ID and VITE_EMAILJS_PUBLIC_KEY are present
  *    in the build env, POST to the EmailJS REST API. The public key is
@@ -47,7 +55,7 @@ import {
   isValidEmail,
 } from './trustedContacts';
 
-export type AutoEmailProvider = 'emailjs' | 'formsubmit';
+export type AutoEmailProvider = 'brevo' | 'emailjs' | 'formsubmit';
 
 export type AutoEmailResult =
   | { status: 'sent'; provider: AutoEmailProvider }
@@ -72,6 +80,8 @@ export type AutoEmailResult =
     };
 
 export interface AutoEmailInput {
+  /** Saved trusted-contact ID; required for the Worker/Brevo path. */
+  contactId?: string;
   toEmail: string;
   toName?: string;
   senderName: string;
@@ -106,11 +116,42 @@ export function isEmailJsConfigured(env?: EnvLike): boolean {
   return readEmailJsConfig(env) !== null;
 }
 
+/**
+ * Free Worker endpoint (public URL, not a secret); null unless a valid
+ * http(s) URL is configured. See worker/emergency-email/README.md.
+ */
+export function readWorkerEndpoint(
+  env: EnvLike = import.meta.env as EnvLike,
+): string | null {
+  const raw = env.VITE_EMERGENCY_EMAIL_ENDPOINT?.trim();
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    return raw.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+export function isWorkerEmailConfigured(env?: EnvLike): boolean {
+  return readWorkerEndpoint(env) !== null;
+}
+
 export interface SendAutoEmailOptions {
   /** Injectable for tests; defaults to global fetch. */
   fetchFn?: typeof fetch;
   /** Pass null to force FormSubmit; undefined reads the build env. */
   emailJsConfig?: EmailJsConfig | null;
+  /** Pass null to skip the Worker path; undefined reads the build env. */
+  workerEndpoint?: string | null;
+  /**
+   * Firebase ID-token getter for the signed-in user. The Worker path
+   * runs only when this returns a token (guests keep EmailJS/FormSubmit).
+   */
+  getIdToken?: () => Promise<string | null>;
+  /** Idempotency key for the Worker path; generated when omitted. */
+  idempotencyKey?: string;
   timeoutMs?: number;
   /**
    * Public URL of the page sending the form, sent to FormSubmit as
@@ -309,8 +350,103 @@ async function sendViaFormSubmit(
   return { status: 'failed', reason: 'unconfirmed', detail };
 }
 
+
+type WorkerAttempt =
+  | { kind: 'sent'; result: AutoEmailResult }
+  | { kind: 'definitive-failure'; result: AutoEmailResult }
+  | { kind: 'unconfirmed'; result: AutoEmailResult };
+
+function newIdempotencyKey(): string {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `psw-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+}
+
 /**
- * Send one auto-email. EmailJS first when configured (no per-recipient
+ * One Worker/Brevo attempt for one saved contact. The client sends the
+ * contact ID only; the Worker resolves the saved email server-side.
+ * "Definitive" failures (the Worker answered and did not send) may
+ * fall back to EmailJS/FormSubmit; network/timeout/unconfirmed may
+ * not, to avoid duplicating a panic email that actually went through.
+ */
+async function sendViaWorker(
+  input: AutoEmailInput,
+  endpoint: string,
+  idToken: string,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+  idempotencyKey: string,
+): Promise<WorkerAttempt> {
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(
+      fetchFn,
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          contactIds: [input.contactId],
+          subject: input.subject,
+          message: input.message,
+          senderName: input.senderName,
+          idempotencyKey,
+        }),
+      },
+      timeoutMs,
+    );
+  } catch (error) {
+    return {
+      kind: 'unconfirmed',
+      result: {
+        status: 'failed',
+        reason: isAbortError(error) ? 'timeout' : 'network',
+      },
+    };
+  }
+  const raw = (await response.text?.().catch(() => '')) ?? '';
+  let payload: {
+    error?: unknown;
+    results?: Array<{ contactId?: unknown; status?: unknown; error?: unknown }>;
+  } | null;
+  try {
+    payload = JSON.parse(raw) as typeof payload;
+  } catch {
+    payload = null;
+  }
+  const mine = payload?.results?.find((r) => r.contactId === input.contactId);
+  if (response.ok && mine?.status === 'sent') {
+    return { kind: 'sent', result: { status: 'sent', provider: 'brevo' } };
+  }
+  if (mine?.status === 'failed' || (!response.ok && payload?.error)) {
+    return {
+      kind: 'definitive-failure',
+      result: {
+        status: 'failed',
+        reason: 'rejected',
+        detail:
+          typeof mine?.error === 'string'
+            ? mine.error
+            : typeof payload?.error === 'string'
+              ? payload.error
+              : `Worker HTTP ${response.status}`,
+      },
+    };
+  }
+  return {
+    kind: 'unconfirmed',
+    result: { status: 'failed', reason: 'unconfirmed' },
+  };
+}
+
+/**
+ * Send one auto-email. Worker/Brevo first when configured + signed in;
+ * then EmailJS when configured (no per-recipient
  * activation); on a definitive EmailJS failure, fall back to
  * FormSubmit. Never throws; never reports `sent` without provider
  * confirmation.
@@ -328,6 +464,33 @@ export async function sendAutoEmail(
     options.emailJsConfig === undefined
       ? readEmailJsConfig()
       : options.emailJsConfig;
+  const workerEndpoint =
+    options.workerEndpoint === undefined
+      ? readWorkerEndpoint()
+      : options.workerEndpoint;
+
+  if (workerEndpoint && input.contactId && options.getIdToken) {
+    let idToken: string | null = null;
+    try {
+      idToken = await options.getIdToken();
+    } catch {
+      idToken = null;
+    }
+    if (idToken) {
+      const attempt = await sendViaWorker(
+        input,
+        workerEndpoint,
+        idToken,
+        fetchFn,
+        timeoutMs,
+        options.idempotencyKey ?? newIdempotencyKey(),
+      );
+      if (attempt.kind === 'sent' || attempt.kind === 'unconfirmed') {
+        return attempt.result;
+      }
+      // Definitive worker failure: fall through to EmailJS/FormSubmit.
+    }
+  }
 
   if (emailJs) {
     const viaEmailJs = await sendViaEmailJs(input, emailJs, fetchFn, timeoutMs);
@@ -368,8 +531,17 @@ export async function sendAutoEmailToContacts(
     if (seen.has(key)) continue;
     seen.add(key);
     const result = await sendAutoEmail(
-      { ...buildInput(contact), toEmail: email, toName: contact.name },
-      options,
+      {
+        ...buildInput(contact),
+        contactId: contact.id,
+        toEmail: email,
+        toName: contact.name,
+      },
+      // A caller-supplied idempotency key is per-send; never reuse it
+      // across recipients or the Worker would dedupe real sends.
+      options.idempotencyKey
+        ? { ...options, idempotencyKey: `${options.idempotencyKey}:${contact.id}` }
+        : options,
     );
     results.push({ contactId: contact.id, name: contact.name, email, result });
   }
