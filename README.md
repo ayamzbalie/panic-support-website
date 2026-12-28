@@ -138,7 +138,7 @@ Firestore security rules have emulator-based tests (`npm run test:rules`, needs 
 - Emergency contacts are AES-GCM-encrypted on your device; if you sign in, your trusted contacts also sync to your private Firestore account data (the on-device cache stays encrypted) so phone and desktop match
 - Your OpenRouter key stays on this device by default; only if you turn on "Sync key across devices" does it also sync to your private Firestore account data (`users/{uid}/settings/openrouter`)
 - AI chat sends your messages to the provider you pick (free keyless AI or your own OpenRouter key); the Offline CBT Guide never leaves your device
-- "Reach someone" auto-email passes through the configured free Brevo Worker for signed-in users, otherwise FormSubmit (or EmailJS if configured); hospital routing sends your location to OpenStreetMap/OSRM only when you open the map
+- "Reach someone" auto-email passes through Cloudflare + Brevo (which process recipient address and message) when the free Worker is configured for signed-in users, otherwise FormSubmit (or EmailJS if configured); hospital routing sends your location to OpenStreetMap/OSRM only when you open the map
 - Firebase App Check (reCAPTCHA) is initialised in the client, but enforcement is not yet enabled in the Firebase console, so it does not currently block requests; no ads and no data is sold
 - The Firebase web config in the client is public by design; real protection comes from Firestore rules
 - No paid services required
