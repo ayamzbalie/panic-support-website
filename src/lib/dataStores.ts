@@ -146,6 +146,7 @@ export type LocalStoreKind =
   | 'encrypted-journal-draft'
   | 'encrypted-coping-feedback'
   | 'encrypted-guest-safety-plan'
+  | 'encrypted-calm-setup'
   | 'pending-sync'
   | 'json'
   | 'string'
@@ -325,6 +326,27 @@ export const LOCAL_STORES: readonly LocalStore[] = [
     clearOnWipe: true,
     clearOnLogout: true,
   },
+  // AI companion choice + prefs: device-local only, never synced or
+  // sent to a provider (faithChoice precedent); registered so
+  // export/import/delete-all/logout cover them.
+  ...(
+    [
+      ['companionChoice', 'string', 'psw_companion_choice'],
+      ['companionPrefs', 'json', 'psw_companion_prefs'],
+      ['companionMicConsent', 'string', 'psw_companion_mic_consent_v1'],
+      ['companionBetaAck', 'string', 'psw_companion_beta_ack'],
+    ] as const
+  ).map(([id, kind, key]) => ({
+    id,
+    kind,
+    key: guestBase(key),
+    // Not exportable: choice/prefs/mic consent are sensitive by
+    // inference and trivial to re-choose after an import; a backup
+    // file must not carry them.
+    exportable: false,
+    clearOnWipe: true,
+    clearOnLogout: true,
+  })),
   {
     id: 'checkinReminder',
     kind: 'json',
@@ -414,8 +436,12 @@ export const LOCAL_STORES: readonly LocalStore[] = [
     clearOnLogout: true,
   },
   {
+    // My calm plan + communication card (lib/calmSetup.ts): AES-GCM
+    // encrypted envelope under the historical scoped key (guest
+    // base / `<base>_<uid>`); pre-encryption plain JSON migrates on
+    // read. Export decrypts, import re-encrypts (issue #381).
     id: 'calmSetup',
-    kind: 'json',
+    kind: 'encrypted-calm-setup',
     key: guestBase('psw_calm_setup'),
     exportable: true,
     clearOnWipe: true,
@@ -523,6 +549,16 @@ export const LOCAL_STORES: readonly LocalStore[] = [
     clearOnLogout: false,
   },
   {
+    // AI Bangla summaries of latest articles, cached by article id:
+    // public-content cache like the one above, never exported.
+    id: 'latestArticlesBnCache',
+    kind: 'device-only',
+    key: () => 'psw_latest_articles_bn_v1',
+    exportable: false,
+    clearOnWipe: true,
+    clearOnLogout: false,
+  },
+  {
     // Guest motivational-note preferences (components/MotivationalNotes):
     // same guest-only pattern as the safety plan above.
     id: 'guestMotivationalNotes',
@@ -598,6 +634,18 @@ export const LOCAL_STORES: readonly LocalStore[] = [
     id: 'guestMode',
     kind: 'device-only',
     key: () => 'psw_guest_mode',
+    exportable: false,
+    clearOnWipe: false,
+    clearOnLogout: false,
+  },
+  {
+    // Data-saver crisis mode preference (lib/dataSaver.ts, #388):
+    // device state, not user data. Kept across wipe/logout so a
+    // weak-connection device keeps its light crisis path; never
+    // exported or synced.
+    id: 'dataSaver',
+    kind: 'device-only',
+    key: () => 'psw_data_saver',
     exportable: false,
     clearOnWipe: false,
     clearOnLogout: false,
@@ -712,6 +760,7 @@ export async function clearMemoryCaches(
       m.clearEmergencyContactsCache(scope),
     ),
     import('./journalDraft').then((m) => m.clearJournalDraftCache(scope)),
+    import('./calmSetup').then((m) => m.clearCalmSetupCache(scope)),
     // Coping feedback is retained on logout (clearOnLogout: false);
     // clearing its cache then would bump the write generation and
     // could drop an in-flight encrypted write. Wipe only.
@@ -743,6 +792,19 @@ export async function clearMemoryCaches(
     }),
   ];
   await Promise.allSettled(jobs);
+}
+
+/** Purge every companion offline-pack version (URLs reveal choice). */
+export async function purgeCompanionCaches(): Promise<void> {
+  try {
+    if (typeof caches === 'undefined') return;
+    const keys = await caches.keys();
+    await Promise.all(
+      keys.filter((k) => k.startsWith('psw-companion-')).map((k) => caches.delete(k)),
+    );
+  } catch {
+    /* Cache Storage unavailable */
+  }
 }
 
 export interface ClearLocalOptions {
@@ -851,6 +913,9 @@ export async function clearLocalData(
   } catch {
     /* storage unavailable */
   }
+  // Companion offline pack (Cache Storage, device-global): cached
+  // URLs reveal companion+language, so wipe AND logout purge it.
+  await purgeCompanionCaches();
   await clearMemoryCaches(scope, reason);
   if (reason === 'wipe') {
     // Delete encryption keys whose ciphertext is now fully gone
@@ -869,7 +934,9 @@ export async function clearLocalData(
     window.dispatchEvent(new Event('psw-learning-progress-changed'));
     window.dispatchEvent(new Event('psw-routine-changed'));
     window.dispatchEvent(new Event('psw-faith-choice-changed'));
+    window.dispatchEvent(new Event('psw-companion-choice-changed'));
     window.dispatchEvent(new Event('psw-coping-feedback-changed'));
+    window.dispatchEvent(new Event('psw-calm-setup-changed'));
   } catch {
     /* non-DOM */
   }
@@ -886,10 +953,15 @@ export const LOCAL_ONLY_STORE_IDS = [
   'dramaReflections',
   'dramaRecent',
   'journalDraft',
+  'calmSetup',
   'learningProgress',
   'toolbox',
   'islamicComfortOptIn',
   'faithChoice',
+  'companionChoice',
+  'companionPrefs',
+  'companionMicConsent',
+  'companionBetaAck',
   'checkinReminder',
   'chatProvider',
   'keylessModel',
@@ -1445,7 +1517,9 @@ function validateRow(collection: string, row: unknown): ImportRow {
         (row.distressAfter ?? null) !== null ||
         (row.helpful !== 'yes' && row.helpful !== 'no'))
     ) {
-      fail('A panic-adaptive coping row must have null distress and a yes/no answer.');
+      fail(
+        'A panic-adaptive coping row must have null distress and a yes/no answer.',
+      );
     }
     if (typeof row.id === 'string' && row.id.length > 128) {
       fail('A coping feedback row has an invalid id.');
@@ -1554,6 +1628,20 @@ export function validateLocalValue(store: LocalStore, value: unknown): void {
         !['islam', 'hinduism', 'christianity', 'secular'].includes(
           value as string,
         )
+      ) {
+        bad();
+      }
+      if (
+        store.id === 'companionChoice' &&
+        value !== 'joya' &&
+        value !== 'joy'
+      ) {
+        bad();
+      }
+      if (
+        (store.id === 'companionMicConsent' ||
+          store.id === 'companionBetaAck') &&
+        value !== '1'
       ) {
         bad();
       }
@@ -1756,6 +1844,38 @@ export function validateLocalValue(store: LocalStore, value: unknown): void {
       }
       return;
     }
+    case 'encrypted-calm-setup': {
+      if (!isPlainObject(value)) bad();
+      const v = value as Record<string, unknown>;
+      if (
+        v.plan !== undefined &&
+        (!Array.isArray(v.plan) ||
+          v.plan.length > 5 ||
+          v.plan.some((step) => typeof step !== 'string'))
+      ) {
+        bad();
+      }
+      if (v.cardMessage !== undefined && typeof v.cardMessage !== 'string') {
+        bad();
+      }
+      for (const field of ['preferNonBreathing', 'discreet'] as const) {
+        if (v[field] !== undefined && typeof v[field] !== 'boolean') bad();
+      }
+      if (v.sensory !== undefined) {
+        if (!isPlainObject(v.sensory)) bad();
+        for (const field of [
+          'reduceMotion',
+          'largeText',
+          'highContrast',
+          'minimalWords',
+          'noSound',
+        ] as const) {
+          const flag = (v.sensory as Record<string, unknown>)[field];
+          if (flag !== undefined && typeof flag !== 'boolean') bad();
+        }
+      }
+      return;
+    }
     case 'json': {
       if (store.id === 'toolbox' || store.id === 'dramaRecent') {
         if (
@@ -1781,6 +1901,14 @@ export function validateLocalValue(store: LocalStore, value: unknown): void {
       if (store.id === 'learningProgress') {
         const v = value as Record<string, unknown>;
         if (v.docs !== undefined && !isPlainObject(v.docs)) bad();
+      }
+      if (
+        store.id === 'companionPrefs' &&
+        Object.values(value as Record<string, unknown>).some(
+          (v) => typeof v !== 'boolean',
+        )
+      ) {
+        bad();
       }
       if (store.id === 'checkinReminder') {
         const v = value as Record<string, unknown>;
@@ -2099,6 +2227,17 @@ export async function exportLocalDataWithReport(
             )
               failedStores.push(store.id);
           }
+          break;
+        }
+        case 'encrypted-calm-setup': {
+          const { readCalmSetupAsync, isCalmSetupEmpty, decryptCalmSetup } =
+            await import('./calmSetup');
+          const setup = await readCalmSetupAsync(scope);
+          if (!isCalmSetupEmpty(setup)) out[store.id] = setup;
+          else if (
+            !(await isReadable(readRaw(store.key(scope)), decryptCalmSetup))
+          )
+            failedStores.push(store.id);
           break;
         }
         case 'active-slot': {
@@ -2439,6 +2578,18 @@ export async function importLocalData(
         }
         break;
       }
+      case 'encrypted-calm-setup': {
+        if (!isRecord(value))
+          fail('The calm plan setup in the backup is malformed.');
+        // Written back through the encrypted store, never raw JSON,
+        // so an imported card message is never plaintext at rest.
+        const { saveCalmSetup, flushCalmSetupWrites } =
+          await import('./calmSetup');
+        saveCalmSetup(value as never, scope);
+        await flushCalmSetupWrites(scope);
+        applied.push(id);
+        break;
+      }
       case 'json': {
         if (id === 'learningProgress' && isRecord(value)) {
           // Merge per-document progress; newer updatedAt wins per doc.
@@ -2567,6 +2718,7 @@ export async function importLocalData(
     window.dispatchEvent(new Event('psw-emergency-contacts-changed'));
     window.dispatchEvent(new Event('psw-learning-progress-changed'));
     window.dispatchEvent(new Event('psw-faith-choice-changed'));
+    window.dispatchEvent(new Event('psw-companion-choice-changed'));
     window.dispatchEvent(new Event('psw-coping-feedback-changed'));
     window.dispatchEvent(new Event(DATA_SCOPE_CHANGED_EVENT));
   } catch {

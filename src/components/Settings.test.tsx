@@ -40,8 +40,10 @@ const appearanceState = vi.hoisted(() => ({
   useReal: false,
   theme: 'day',
   fontSize: 'normal',
+  accent: 'sage',
   setTheme: vi.fn(),
   setFontSize: vi.fn(),
+  setAccent: vi.fn(),
 }));
 
 // Settings gets a controllable appearance; the real provider is
@@ -109,6 +111,8 @@ describe('Settings trusted contacts, messages, and safety plan UX', () => {
     appearanceState.fontSize = 'normal';
     appearanceState.setTheme.mockReset();
     appearanceState.setFontSize.mockReset();
+    appearanceState.accent = 'sage';
+    appearanceState.setAccent.mockReset();
     vi.mocked(pushSyncedSettings).mockReset();
     vi.mocked(pushSyncedSettings).mockResolvedValue(undefined as never);
     vi.mocked(setSyncPref).mockClear();
@@ -637,10 +641,14 @@ describe('Settings trusted contacts, messages, and safety plan UX', () => {
 
   it('theme and text size picks go through AppearanceContext at once', () => {
     render(<Settings />);
-    fireEvent.click(screen.getByRole('button', { name: /Ocean/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Ocean Mist/ }));
     expect(appearanceState.setTheme).toHaveBeenCalledWith('ocean');
     fireEvent.click(screen.getByRole('button', { name: /Large \(18px\)/ }));
     expect(appearanceState.setFontSize).toHaveBeenCalledWith('large');
+    fireEvent.click(screen.getByRole('button', { name: /Ocean — deep blue/ }));
+    expect(appearanceState.setAccent).toHaveBeenCalledWith('ocean');
+    fireEvent.click(screen.getByRole('button', { name: /Clay — warm earth/ }));
+    expect(appearanceState.setAccent).toHaveBeenCalledWith('clay');
   });
 
   it('enabling key sync pushes first and only then flips the pref', async () => {
@@ -952,6 +960,7 @@ describe('appearance + language single source of truth', () => {
     expect(JSON.parse(localStorage.getItem('psw_appearance') ?? '{}')).toEqual({
       theme: 'ocean',
       fontSize: 'larger',
+      accent: 'sage',
     });
 
     localStorage.setItem(

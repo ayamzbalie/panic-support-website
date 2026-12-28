@@ -221,7 +221,7 @@ export default function TabBar({
             ref={morePanelRef}
             id={morePanelId}
             aria-label={tr('More navigation', 'আরও নেভিগেশন')}
-            className={`absolute inset-x-3 card-surface rounded-3xl p-2 ${compact ? 'bottom-[calc(4.1rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(5.5rem+env(safe-area-inset-bottom))]'}`}
+            className={`absolute inset-x-3 card-surface rounded-card p-2 ${compact ? 'bottom-[calc(4.1rem+env(safe-area-inset-bottom))]' : 'bottom-[calc(5.5rem+env(safe-area-inset-bottom))]'}`}
             onClick={(event) => event.stopPropagation()}
           >
             {MORE_ITEMS.map((item, index) => {
@@ -242,7 +242,7 @@ export default function TabBar({
                     itemActive ? 'bg-glow-500/20' : 'hover:bg-night-850'
                   }`}
                 >
-                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl border border-glow-400/30 bg-glow-500/20 text-glow-700">
+                  <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl border border-glow-400/30 bg-glow-500/20 text-glow-300">
                     <item.Icon className="h-[18px] w-[18px]" />
                   </span>
                   <span className="block font-medium">{t(item.labelKey)}</span>
@@ -266,7 +266,7 @@ export default function TabBar({
 
       <aside
         aria-label={tr('Main navigation', 'প্রধান নেভিগেশন')}
-        className={`fixed start-4 top-4 bottom-4 z-40 hidden flex-col card-surface rounded-[1.7rem] p-2 transition-[width] lg:flex ${
+        className={`fixed start-4 top-4 bottom-4 z-40 hidden flex-col card-surface rounded-dock p-2 transition-[width] duration-150 ease-calm lg:flex ${
           navExpanded ? 'w-60 xl:w-64' : 'w-[4.5rem]'
         }`}
       >
@@ -331,10 +331,10 @@ export default function TabBar({
 
       <nav
         aria-label={tr('Mobile navigation', 'মোবাইল নেভিগেশন')}
-        className={`fixed inset-x-3 z-40 lg:hidden ${compact ? 'bottom-2 [@media(max-height:600px)]:hidden' : 'bottom-3'}`}
+        className={`mobile-tabbar fixed inset-x-3 z-40 lg:hidden ${compact ? 'bottom-2 [@media(max-height:600px)]:hidden' : 'bottom-3'}`}
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
-        <div className={`mx-auto max-w-5xl card-surface rounded-[1.7rem] px-1.5 ${compact ? 'py-0' : 'py-1.5'}`}>
+        <div className={`mx-auto max-w-5xl card-surface rounded-dock px-1.5 ${compact ? 'py-0' : 'py-1.5'}`}>
           <div className="grid grid-cols-6">
             {TABS.map((item) => {
               const active = item.id === 'more'
@@ -353,7 +353,7 @@ export default function TabBar({
                   aria-current={active && (item.id !== 'more' || moreView !== null) ? 'page' : undefined}
                   aria-expanded={item.id === 'more' ? moreOpen : undefined}
                   aria-controls={item.id === 'more' ? morePanelId : undefined}
-                  className={`relative flex min-h-11 min-w-0 flex-col items-center px-0.5 text-[11px] font-medium leading-tight ${compact ? 'gap-0 py-0.5' : 'gap-1 py-2'} ${
+                  className={`relative flex min-h-11 min-w-0 flex-col items-center px-0 text-xs font-medium leading-tight ${compact ? 'gap-0 py-0.5' : 'gap-1 py-2'} ${
                     active ? 'text-mist-50' : 'text-mist-300 hover:text-mist-50'
                   }`}
                 >

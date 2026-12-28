@@ -9,6 +9,7 @@ import { unifyEpisodes } from './episodes';
 import { episodePatterns } from './episodePatterns';
 import { EpisodePatternPanel } from './EpisodePatternPanel';
 import { downloadAllCsv } from './csv';
+import { printReportWithFilename, reportExportBaseName } from './filename';
 import { inReportWindow, reportWindow } from './window';
 import './report.css';
 
@@ -121,8 +122,8 @@ export function ReportView({ checkins, period, lang, demo = false, endDate, extr
       {status === 'guest' && <p>{t.guestNote}</p>}
       <p className="disclaimer">{t.disclaimer}</p>
       <div className="no-print report-actions">
-        <button type="button" onClick={() => window.print()}>{t.print}</button>
-        <button type="button" onClick={() => downloadAllCsv(checkins, extraAll ?? emptyAllData(), { period, endDate })}>{t.csv}</button>
+        <button type="button" onClick={() => printReportWithFilename(reportExportBaseName({ period, start, end, lang }))}>{t.print}</button>
+        <button type="button" onClick={() => downloadAllCsv(checkins, extraAll ?? emptyAllData(), { period, endDate, lang })}>{t.csv}</button>
       </div>
     </header>
 

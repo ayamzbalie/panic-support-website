@@ -72,6 +72,54 @@ describe('AIChat transcript and model selector', () => {
     expect(screen.getAllByText('Reflection companion')).toHaveLength(1);
   });
 
+  it('wraps long unbroken text in saved and pending user bubbles (#191)', () => {
+    const long = `https://example.com/${'a'.repeat(200)}`;
+    collection.items = [{ id: 'u', role: 'user', content: long, createdAt: 1 }];
+    const { container, unmount } = render(
+      <AIChat onSettings={() => undefined} />,
+    );
+    expect(
+      [...container.querySelectorAll('div.wrap-anywhere')].some((el) =>
+        el.textContent?.includes(long),
+      ),
+    ).toBe(true);
+    unmount();
+
+    // Hold the reply in flight so the pending bubble stays on screen.
+    collection.items = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise(() => undefined)),
+    );
+    render(<AIChat onSettings={() => undefined} />);
+    fireEvent.change(screen.getByLabelText('Chat message'), {
+      target: { value: long },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(
+      screen.getByTestId('pending-user-message').firstElementChild,
+    ).toHaveClass('wrap-anywhere');
+    vi.unstubAllGlobals();
+  });
+
+  it('wraps long unbroken text in the unsaved user bubble (#191)', async () => {
+    const long = `https://example.com/${'a'.repeat(200)}`;
+    vi.mocked(addItem).mockClear();
+    vi.mocked(addItem).mockRejectedValueOnce(new Error('offline'));
+    render(<AIChat onSettings={() => undefined} />);
+    fireEvent.change(
+      screen.getByRole('combobox', { name: 'Choose keyless AI model' }),
+      { target: { value: 'local:cbt-coach' } },
+    );
+    fireEvent.change(screen.getByLabelText('Chat message'), {
+      target: { value: long },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    const unsaved = await screen.findByTestId('unsaved-user-message');
+    expect(unsaved.firstElementChild).toHaveClass('wrap-anywhere');
+    expect(unsaved).toHaveTextContent(long);
+  });
+
   it('shows a Send key on mobile keyboards', () => {
     render(<AIChat onSettings={() => undefined} />);
     expect(screen.getByLabelText('Chat message')).toHaveAttribute(
@@ -217,20 +265,43 @@ describe('AIChat transcript and model selector', () => {
       screen.getByRole('combobox', { name: 'Choose keyless AI model' }),
     ).toBeInTheDocument();
   });
-  it('renders only the latest 100 messages until Show earlier is tapped', () => {
-    collection.items = Array.from({ length: 150 }, (_, i) => ({
+  it('virtualizes a 500-message history with a bounded DOM (#335)', () => {
+    collection.items = Array.from({ length: 500 }, (_, i) => ({
       id: `m${i}`,
       role: i % 2 ? 'assistant' : 'user',
       content: `message ${i}`,
       createdAt: i + 1,
     }));
-    render(<AIChat onSettings={() => undefined} />);
+    const { container } = render(<AIChat onSettings={() => undefined} />);
+    const bubbles = () => container.querySelectorAll('[data-message-id]');
+    // Bounded DOM: at most 40 bubbles however long the history is,
+    // pinned to the latest messages on load.
+    expect(bubbles().length).toBeLessThanOrEqual(40);
     expect(screen.queryByText('message 0')).toBeNull();
-    expect(screen.getByText('message 149')).toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole('button', { name: /Show earlier messages \(50 more\)/ }),
-    );
+    expect(screen.getByText('message 499')).toBeInTheDocument();
+    expect(screen.getByTestId('transcript-top-spacer')).toBeInTheDocument();
+
+    // Scrolling to the top windows in the earliest messages instead —
+    // still bounded, and the tail unmounts.
+    const transcript = screen.getByTestId('chat-transcript');
+    Object.defineProperty(transcript, 'clientHeight', {
+      value: 800,
+      configurable: true,
+    });
+    Object.defineProperty(transcript, 'scrollHeight', {
+      value: 100000,
+      configurable: true,
+    });
+    transcript.scrollTop = 0;
+    fireEvent.scroll(transcript);
+    expect(bubbles().length).toBeLessThanOrEqual(40);
     expect(screen.getByText('message 0')).toBeInTheDocument();
+    expect(screen.queryByText('message 499')).toBeNull();
+    expect(
+      screen.getByTestId('transcript-bottom-spacer'),
+    ).toBeInTheDocument();
+    // Keyboard-scrollable region unchanged.
+    expect(transcript).toHaveAttribute('tabindex', '0');
   });
 
   it('keeps the reply visible with a retry when saving fails', async () => {

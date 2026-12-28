@@ -15,6 +15,7 @@
   var root = document.documentElement;
   var theme = null;
   var fontSize = 'normal';
+  var accent = 'sage';
   var lang = 'en';
   try {
     var raw = localStorage.getItem('psw_appearance');
@@ -26,6 +27,9 @@
         }
         if (parsed.fontSize === 'large' || parsed.fontSize === 'larger') {
           fontSize = parsed.fontSize;
+        }
+        if (parsed.accent === 'ocean' || parsed.accent === 'clay') {
+          accent = parsed.accent;
         }
       }
     }
@@ -42,6 +46,7 @@
   } catch (_) {}
   root.dataset.theme = theme;
   root.dataset.fontSize = fontSize;
+  root.dataset.accent = accent;
   root.lang = lang;
   var meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', META[theme]);

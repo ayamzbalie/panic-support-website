@@ -26,6 +26,7 @@ import {
 import { pickVoice, speakInSentences } from '../lib/speech';
 import { useCalmSetup } from '../hooks/useCalmSetup';
 import { Card, Chip, Field, GhostButton, PageHeader, PrimaryButton, Screen, SectionTitle, Switch } from './ui';
+import { CrisisPillStrip } from './CrisisPills';
 import { IconCheck, IconClose, IconHeart, IconSpeaker } from './icons';
 
 function stepLabel(step: PlanStepId, tr: (en: string, bn: string) => string): string {
@@ -239,9 +240,11 @@ export function NonBreathingPath() {
 export function RecoveryPlanRunner({
   setup,
   onReachSomeone,
+  showEmergencyLink = true,
 }: {
   setup: CalmSetup;
   onReachSomeone?: () => void;
+  showEmergencyLink?: boolean;
 }) {
   const { tr } = useLanguage();
   const plan = setup.plan.length >= 2 ? setup.plan : [...SUGGESTED_PLAN];
@@ -293,20 +296,22 @@ export function RecoveryPlanRunner({
           <NonBreathingPath />
         </div>
       )}
-      {step === 'contact' && (
+      {step === 'contact' && (onReachSomeone || showEmergencyLink) && (
         <div className="mt-4 flex flex-wrap gap-2">
           {onReachSomeone && (
             <PrimaryButton onClick={onReachSomeone}>
               {tr('Reach someone', 'কারো সঙ্গে যোগাযোগ করুন')}
             </PrimaryButton>
           )}
-          <a
-            href="tel:999"
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-rosesoft-300/50 bg-rosesoft-300/15 px-4 text-sm font-semibold text-rosesoft-300"
-          >
-            <IconHeart className="h-4 w-4" />
-            {tr('Call 999 (emergency)', '999-এ কল করুন (জরুরি)')}
-          </a>
+          {showEmergencyLink && (
+            <a
+              href="tel:999"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-rosesoft-300/50 bg-rosesoft-300/15 px-4 text-sm font-semibold text-rosesoft-300"
+            >
+              <IconHeart className="h-4 w-4" />
+              {tr('Call 999 (emergency)', '999-এ কল করুন (জরুরি)')}
+            </a>
+          )}
         </div>
       )}
       <div className="mt-5 flex flex-wrap gap-2">
@@ -341,12 +346,22 @@ const SENSORY_ROWS: { key: keyof SensoryProfile; label: [string, string] }[] = [
 
 export default function CalmSetupScreen({
   onQuickExit,
+  sidebarExpanded = false,
 }: {
   onQuickExit?: () => void;
+  /** True when the desktop expanded sidebar already renders a direct tel:999 link. */
+  sidebarExpanded?: boolean;
 }) {
   const { tr } = useLanguage();
-  const [setup, update] = useCalmSetup();
+  const [setup, update, pending] = useCalmSetup();
   const [draftCard, setDraftCard] = useState(setup.cardMessage);
+  const draftDirtyRef = useRef(false);
+  // Hydration (encrypted store decrypting after reload) lands after
+  // first render: mirror the stored card into the editor unless the
+  // user has already started typing over it.
+  useEffect(() => {
+    if (!draftDirtyRef.current) setDraftCard(setup.cardMessage);
+  }, [setup.cardMessage]);
   const [saved, setSaved] = useState(false);
   const savedTimer = useRef<number | null>(null);
 
@@ -356,6 +371,7 @@ export default function CalmSetupScreen({
     savedTimer.current = window.setTimeout(() => setSaved(false), 2000);
   };
   const change = (next: CalmSetup) => {
+    if (pending) return;
     update(next);
     flashSaved();
   };
@@ -363,6 +379,7 @@ export default function CalmSetupScreen({
   return (
     <Screen>
       <PageHeader
+        spacingClass="mb-4 lg:mb-8"
         title={tr('My calm plan', 'আমার শান্ত পরিকল্পনা')}
         sub={tr(
           'Set this up while you feel steady. In a hard moment, one tap starts it.',
@@ -376,6 +393,9 @@ export default function CalmSetupScreen({
           ) : undefined
         }
       />
+      {/* Hidden at lg+ only when the expanded sidebar already displays tel:999;
+          remains visible on mobile (< lg) and when the desktop sidebar is collapsed. */}
+      <CrisisPillStrip className={sidebarExpanded ? 'mb-4 lg:hidden' : 'mb-4'} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
@@ -432,7 +452,7 @@ export default function CalmSetupScreen({
             />
           </label>
           <div className="mt-5 border-t border-night-700/70 pt-4">
-            <RecoveryPlanRunner setup={setup} />
+            <RecoveryPlanRunner setup={setup} showEmergencyLink={false} />
           </div>
         </Card>
 
@@ -448,17 +468,25 @@ export default function CalmSetupScreen({
                   rows={3}
                   maxLength={500}
                   value={draftCard}
-                  onChange={(e) => setDraftCard(e.target.value)}
+                  onChange={(e) => {
+                    draftDirtyRef.current = true;
+                    setDraftCard(e.target.value);
+                  }}
                   placeholder={tr('Leave empty to use the card above.', 'খালি রাখলে উপরের কার্ডটি ব্যবহার হবে।')}
                 />
               </Field>
-              <PrimaryButton onClick={() => change({ ...setup, cardMessage: draftCard.trim() })}>
+              <PrimaryButton
+                onClick={() => {
+                  draftDirtyRef.current = false;
+                  change({ ...setup, cardMessage: draftCard.trim() });
+                }}
+              >
                 {tr('Save my words', 'আমার কথা সংরক্ষণ করুন')}
               </PrimaryButton>
               <p className="mt-3 text-sm leading-relaxed text-mist-500">
                 {tr(
-                  'Your words are stored only on this device, under your account (or guest) space — they are not sent anywhere. They are not encrypted yet, so anyone who can open this browser on this device could read them. They are included if you export your data, and removed when you delete your data or sign out. Please do not write passwords or anything you must keep secret.',
-                  'আপনার কথা শুধু এই ডিভাইসেই, আপনার অ্যাকাউন্ট (বা অতিথি) জায়গায় সংরক্ষিত থাকে — কোথাও পাঠানো হয় না। এগুলো এখনো এনক্রিপ্ট করা নয়, তাই এই ডিভাইসে এই ব্রাউজার খুলতে পারলে যে কেউ পড়তে পারবে। তথ্য রপ্তানি করলে এগুলোও যাবে, আর তথ্য মুছলে বা সাইন আউট করলে মুছে যাবে। অনুগ্রহ করে পাসওয়ার্ড বা গোপন রাখতেই হবে এমন কিছু লিখবেন না।',
+                  'Your words are stored only on this device, under your account (or guest) space, encrypted (AES-GCM) — they are not sent anywhere, and the stored copy cannot be read as plain text. Anyone who can open this app on this device could still open it and read them here, though. They are included if you export your data (the export file itself is readable, so keep it somewhere safe), and removed when you delete your data or sign out. Please do not write passwords or anything you must keep secret.',
+                  'আপনার কথা শুধু এই ডিভাইসেই, আপনার অ্যাকাউন্ট (বা অতিথি) জায়গায় এনক্রিপ্ট (AES-GCM) করে সংরক্ষিত থাকে — কোথাও পাঠানো হয় না, আর সংরক্ষিত কপিটি সাধারণ লেখা হিসেবে পড়া যায় না। তবে এই ডিভাইসে এই অ্যাপ খুলতে পারলে যে কেউ এখানে খুলে পড়তে পারবে। তথ্য রপ্তানি করলে এগুলোও যাবে (রপ্তানি ফাইলটি নিজে পড়া যায়, তাই নিরাপদ জায়গায় রাখুন), আর তথ্য মুছলে বা সাইন আউট করলে মুছে যাবে। অনুগ্রহ করে পাসওয়ার্ড বা গোপন রাখতেই হবে এমন কিছু লিখবেন না।',
                 )}
               </p>
             </div>

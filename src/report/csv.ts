@@ -1,8 +1,9 @@
 // CSV headers and enum values stay English on purpose: the export is
 // machine-readable data, not display text, so it is not localized.
-import { TIME_MODES, type DailyCheckin, type ReportPeriod } from './types';
+import { TIME_MODES, type DailyCheckin, type Lang, type ReportPeriod } from './types';
 import { filterAllData, type AllReportData } from './allData';
 import { reportWindow } from './window';
+import { reportExportFilename } from './filename';
 
 const esc = (v: unknown) => {
   let s = v == null ? '' : String(v);
@@ -68,11 +69,17 @@ export function allDataToCsv(
 export function downloadAllCsv(
   checkins: DailyCheckin[],
   extra: AllReportData,
-  opts?: { period?: ReportPeriod; endDate?: string; filename?: string },
+  opts?: { period?: ReportPeriod; endDate?: string; filename?: string; lang?: Lang },
 ) {
   const win = opts?.period ? reportWindow(opts.period, opts.endDate) : undefined;
+  // Shared dated filename with the PDF export (#326); ASCII-safe in EN/BN.
   const filename = opts?.filename
-    ?? (win ? `panic-support-report-${opts!.period}-${win.start}-to-${win.end}.csv` : 'panic-support-report.csv');
+    ?? (win
+      ? reportExportFilename(
+          { period: opts!.period!, start: win.start, end: win.end, lang: opts?.lang },
+          'csv',
+        )
+      : 'panic-support-report.csv');
   const url = URL.createObjectURL(new Blob(
     ['\ufeff' + allDataToCsv(checkins, extra, win)],
     { type: 'text/csv;charset=utf-8' },

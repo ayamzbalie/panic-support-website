@@ -17,6 +17,10 @@ export type Theme =
   | 'rose'
   | 'midnight';
 export type FontSize = 'normal' | 'large' | 'larger';
+/** Accent colour family (#199): swaps primary-role CSS variables
+    under html[data-accent], independent of the theme. */
+export type Accent = 'sage' | 'ocean' | 'clay';
+export const ACCENTS: readonly Accent[] = ['sage', 'ocean', 'clay'];
 
 /** Every selectable theme, in picker order. */
 export const THEMES: readonly Theme[] = [
@@ -45,9 +49,13 @@ export const THEME_META_COLOR: Record<Theme, string> = {
 interface Appearance {
   theme: Theme;
   fontSize: FontSize;
+  accent: Accent;
   setTheme: (theme: Theme) => void;
   setFontSize: (fontSize: FontSize) => void;
+  setAccent: (accent: Accent) => void;
 }
+
+type AppearanceState = Pick<Appearance, 'theme' | 'fontSize' | 'accent'>;
 
 export const APPEARANCE_STORAGE_KEY = 'psw_appearance';
 /** Same-tab sync (e.g. a second provider instance); cross-tab uses `storage`. */
@@ -58,12 +66,18 @@ function isTheme(value: string | undefined): value is Theme {
   return value !== undefined && (THEMES as readonly string[]).includes(value);
 }
 
-function parseAppearance(
-  raw: string | null,
-): Pick<Appearance, 'theme' | 'fontSize'> | null {
+function isAccent(value: string | undefined): value is Accent {
+  return value !== undefined && (ACCENTS as readonly string[]).includes(value);
+}
+
+function parseAppearance(raw: string | null): AppearanceState | null {
   if (!raw) return null;
   try {
-    const value = JSON.parse(raw) as { theme?: string; fontSize?: string };
+    const value = JSON.parse(raw) as {
+      theme?: string;
+      fontSize?: string;
+      accent?: string;
+    };
     if (!value || typeof value !== 'object') return null;
     return {
       theme: isTheme(value.theme) ? value.theme : 'day',
@@ -71,13 +85,14 @@ function parseAppearance(
         value.fontSize === 'large' || value.fontSize === 'larger'
           ? value.fontSize
           : 'normal',
+      accent: isAccent(value.accent) ? value.accent : 'sage',
     };
   } catch {
     return null;
   }
 }
 
-function readAppearance(): Pick<Appearance, 'theme' | 'fontSize'> {
+function readAppearance(): AppearanceState {
   try {
     const saved = parseAppearance(localStorage.getItem(APPEARANCE_STORAGE_KEY));
     if (saved) return saved;
@@ -90,7 +105,7 @@ function readAppearance(): Pick<Appearance, 'theme' | 'fontSize'> {
   } catch {
     // No media-query support: the light default is the accessible one.
   }
-  return { theme: prefersDark ? 'night' : 'day', fontSize: 'normal' };
+  return { theme: prefersDark ? 'night' : 'day', fontSize: 'normal', accent: 'sage' };
 }
 
 export function AppearanceProvider({ children }: { children: ReactNode }) {
@@ -103,6 +118,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.dataset.theme = appearance.theme;
     document.documentElement.dataset.fontSize = appearance.fontSize;
+    document.documentElement.dataset.accent = appearance.accent;
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute('content', THEME_META_COLOR[appearance.theme]);
@@ -112,7 +128,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   // change anywhere applies here immediately, without a reload.
   useEffect(() => {
     const syncFromStorage = () => {
-      let next: Pick<Appearance, 'theme' | 'fontSize'> | null = null;
+      let next: AppearanceState | null = null;
       try {
         next = parseAppearance(localStorage.getItem(APPEARANCE_STORAGE_KEY));
       } catch {
@@ -122,7 +138,9 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       // rather than snapping to a default mid-read.
       if (!next) return;
       setAppearance((current) =>
-        current.theme === next.theme && current.fontSize === next.fontSize
+        current.theme === next.theme &&
+          current.fontSize === next.fontSize &&
+          current.accent === next.accent
           ? current
           : next,
       );
@@ -141,12 +159,13 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const update = useCallback(
-    (patch: Partial<Pick<Appearance, 'theme' | 'fontSize'>>) => {
+    (patch: Partial<AppearanceState>) => {
       setAppearance((current) => {
         const next = { ...current, ...patch };
         if (
           next.theme === current.theme &&
-          next.fontSize === current.fontSize
+          next.fontSize === current.fontSize &&
+          next.accent === current.accent
         ) {
           return current;
         }
@@ -171,6 +190,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     ...appearance,
     setTheme: (theme) => update({ theme }),
     setFontSize: (fontSize) => update({ fontSize }),
+    setAccent: (accent) => update({ accent }),
   };
 
   return (

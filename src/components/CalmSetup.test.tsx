@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LanguageProvider } from '../i18n/LanguageContext';
 import { AuthProvider } from '../context/AuthContext';
 import CalmSetupScreen, { CommunicationCard, NonBreathingPath, RecoveryPlanRunner } from './CalmSetup';
-import { DEFAULT_CALM_SETUP, readCalmSetup } from '../lib/calmSetup';
+import {
+  DEFAULT_CALM_SETUP,
+  clearCalmSetupCache,
+  readCalmSetup,
+} from '../lib/calmSetup';
 
 vi.mock('../context/AuthContext', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../context/AuthContext')>();
@@ -20,7 +24,13 @@ const wrap = (node: React.ReactNode) =>
     </AuthProvider>,
   );
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  localStorage.clear();
+  // Encrypted writes persist async: drop the cache (bumping the
+  // write generation) so a previous test's in-flight encrypt
+  // cannot resurrect its setup after the clear above.
+  clearCalmSetupCache(null);
+});
 
 describe('CalmSetupScreen', () => {
   it('builds and persists a plan, sensory profile and discreet mode', () => {
@@ -29,11 +39,53 @@ describe('CalmSetupScreen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show my card' }));
     fireEvent.click(screen.getByRole('switch', { name: 'Larger text' }));
     fireEvent.click(screen.getByRole('switch', { name: 'Discreet mode' }));
-    const saved = readCalmSetup(null);
+    const saved = readCalmSetup(null).setup;
     expect(saved.plan).toEqual(['orient', 'card']);
     expect(saved.sensory.largeText).toBe(true);
     expect(saved.discreet).toBe(true);
     expect(screen.getByRole('button', { name: 'Quick exit' })).toBeInTheDocument();
+  });
+
+  it('shows exactly one direct tel:999 link even when stepping to the contact step', () => {
+    wrap(<CalmSetupScreen onQuickExit={vi.fn()} sidebarExpanded />);
+    const links999 = () => document.querySelectorAll('a[href="tel:999"]');
+    expect(links999()).toHaveLength(1);
+    expect(document.querySelectorAll('a[href="tel:09612119911"]')).toHaveLength(1);
+    const strip = screen.getByRole('group', { name: 'Immediate crisis helplines' });
+    // Expanded desktop sidebar already renders tel:999, so the strip hides at lg+.
+    expect(strip.className).toContain('lg:hidden');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start my plan' }));
+    // Explicitly walk to and assert the "Contact my person" step before counting tel:999 links.
+    let reachedContact = false;
+    for (let i = 0; i < 6; i += 1) {
+      if (screen.queryByRole('heading', { name: 'Contact my person' })) {
+        reachedContact = true;
+        break;
+      }
+      const next = screen.queryByRole('button', { name: 'Next step' });
+      if (!next) break;
+      fireEvent.click(next);
+    }
+    expect(reachedContact).toBe(true);
+    expect(links999()).toHaveLength(1);
+  });
+
+  it('keeps the crisis strip visible on desktop when the sidebar is collapsed', () => {
+    wrap(<CalmSetupScreen onQuickExit={vi.fn()} sidebarExpanded={false} />);
+    const strip = screen.getByRole('group', { name: 'Immediate crisis helplines' });
+    expect(strip.className).not.toContain('lg:hidden');
+    expect(document.querySelectorAll('a[href="tel:999"]')).toHaveLength(1);
+  });
+
+  it('keeps standalone RecoveryPlanRunner tel:999 on the contact step (for PanicMode)', () => {
+    // Plans require at least 2 steps (otherwise RecoveryPlanRunner falls back to SUGGESTED_PLAN).
+    const setup = { ...structuredClone(DEFAULT_CALM_SETUP), plan: ['orient', 'contact'] as const };
+    wrap(<RecoveryPlanRunner setup={{ ...setup, plan: [...setup.plan] }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Start my plan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next step' }));
+    expect(screen.getByRole('heading', { name: 'Contact my person' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Call 999 \(emergency\)/ })).toHaveAttribute('href', 'tel:999');
   });
 });
 
@@ -136,10 +188,11 @@ describe('CommunicationCard read aloud', () => {
 });
 
 describe('card storage disclosure', () => {
-  it('tells the user the card words are stored unencrypted on this device', () => {
+  it('tells the user the card words are encrypted on this device only', () => {
     wrap(<CalmSetupScreen onQuickExit={vi.fn()} />);
-    expect(screen.getByText(/not encrypted yet/)).toBeInTheDocument();
+    expect(screen.getByText(/encrypted \(AES-GCM\)/)).toBeInTheDocument();
     expect(screen.getByText(/only on this device/)).toBeInTheDocument();
+    expect(screen.queryByText(/not encrypted yet/)).toBeNull();
   });
 });
 

@@ -74,6 +74,15 @@ import {
   scrollBehavior,
   scrollContainerToBottom,
 } from '../lib/chatScroll';
+import {
+  MAX_RENDERED_MESSAGES,
+  anchoredScrollTop,
+  buildOffsets,
+  estimateMessageHeight,
+  tailWindow,
+  windowForScroll,
+  type MessageWindow,
+} from '../lib/chatVirtualization';
 import { pickVoice, speakInSentences } from '../lib/speech';
 import {
   CHAT_SEND_RULE,
@@ -107,6 +116,7 @@ import {
   IconSpeaker,
   IconTrash,
 } from './icons';
+import { Call999Pill, KaanPeteRoiPill } from './CrisisPills';
 
 function formatDateTime(ts: number): string {
   const d = new Date(ts);
@@ -383,14 +393,7 @@ export function PanicShortcutBar({
           aria-label={tr('Panic shortcuts', 'প্যানিকের দ্রুত সহায়তা')}
           className="flex flex-nowrap gap-1"
         >
-          <a
-            href="tel:999"
-            aria-label={tr('Call 999', '999-এ কল করুন')}
-            className={`${chip} border-rosesoft-300/70 bg-rosesoft-300/25 px-3 font-bold text-rosesoft-300 hover:bg-rosesoft-300/35`}
-          >
-            <IconPhone className="h-4 w-4 shrink-0" />
-            {tr('Call 999', '999-এ কল')}
-          </a>
+          <Call999Pill />
           {contact && tel ? (
             <>
               <a
@@ -474,22 +477,7 @@ export function PanicShortcutBar({
              name, number and real hours fit 360px in EN and BN
              without truncating; the aria-label carries the
              not-24/7 / call-charge caveat. */
-          <a
-            href="tel:09612119911"
-            aria-label={tr(
-              'Call Kaan Pete Roi 09612-119911 (daily 3pm–3am, not 24/7; normal call charge may apply)',
-              'কান পেতে রই 09612-119911-এ কল করুন (প্রতিদিন বিকেল ৩টা–রাত ৩টা, ২৪ ঘণ্টা নয়; সাধারণ কল চার্জ লাগতে পারে)',
-            )}
-            className="mt-1 flex min-h-11 w-full flex-wrap items-center justify-center gap-x-1.5 gap-y-0 rounded-full border border-glow-400/40 bg-glow-500/15 px-3 py-1 text-center text-[13px] font-semibold leading-snug text-glow-300 hover:bg-glow-500/25"
-          >
-            <IconPhone className="h-4 w-4 shrink-0" />
-            <span>
-              {tr(
-                'Kaan Pete Roi 09612-119911 · daily 3pm–3am',
-                'কান পেতে রই 09612-119911 · বিকেল ৩টা–রাত ৩টা',
-              )}
-            </span>
-          </a>
+          <KaanPeteRoiPill className="mt-1 w-full" />
         )}
 
         {breathingOpen && (
@@ -693,10 +681,17 @@ export default function AIChat({
   onSettings,
   onPanic,
   onEmergency,
+  onOpenCompanion,
 }: {
   onSettings: () => void;
   onPanic?: () => void;
   onEmergency?: () => void;
+  /**
+   * Navigate to the AI companion (Joya/Joy) screen. Callback only —
+   * the companion is its own lazy screen, never embedded here.
+   * Absent = entry card hidden (feature flag off in App).
+   */
+  onOpenCompanion?: () => void;
 }) {
   const { user } = useAuth();
   const { t, tr, language } = useLanguage();
@@ -770,9 +765,18 @@ export default function AIChat({
   const infoButtonRef = useRef<HTMLButtonElement>(null);
   const [showRail, setShowRail] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  // Render only the latest turns by default (history can grow for years);
-  // "Show earlier" widens the window. Full history still feeds context.
-  const [visibleCount, setVisibleCount] = useState(100);
+  // Virtualized transcript (#335): at most MAX_RENDERED_MESSAGES bubbles
+  // are in the DOM however long the history is; spacers sized from
+  // measured/estimated heights stand in for the rest. Full history
+  // still feeds the model context. `null` = pinned to the tail window.
+  const [scrollWindow, setScrollWindow] = useState<
+    (MessageWindow & { anchorId?: string }) | null
+  >(
+    null,
+  );
+  const [measuredHeights, setMeasuredHeights] = useState(
+    () => new Map<string, number>(),
+  );
 
   const [listening, setListening] = useState(false);
   const [speakReplies, setSpeakReplies] = useState(false);
@@ -931,6 +935,69 @@ export default function AIChat({
     [visibleMessages],
   );
 
+  // Virtualization geometry (#335): measured heights where a bubble
+  // has rendered, content estimates elsewhere.
+  const messageHeights = useMemo(
+    () =>
+      sortedMessages.map(
+        (m) => measuredHeights.get(m.id) ?? estimateMessageHeight(m.content),
+      ),
+    [sortedMessages, measuredHeights],
+  );
+  const messageOffsets = useMemo(
+    () => buildOffsets(messageHeights),
+    [messageHeights],
+  );
+  const messageOffsetsRef = useRef(messageOffsets);
+  const sortedMessagesRef = useRef(sortedMessages);
+  const measuredHeightsRef = useRef(measuredHeights);
+  useEffect(() => {
+    messageOffsetsRef.current = messageOffsets;
+    sortedMessagesRef.current = sortedMessages;
+    measuredHeightsRef.current = measuredHeights;
+  }, [messageOffsets, sortedMessages, measuredHeights]);
+
+  // Measure rendered bubbles; when one above the viewport changes
+  // height, anchor scrollTop by the delta so reading history (or a
+  // streaming reply growing below) never makes the text jump.
+  useEffect(() => {
+    const el = transcriptRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      let changed = false;
+      for (const entry of entries) {
+        const node = entry.target as HTMLElement;
+        const id = node.dataset.virtualId;
+        if (!id) continue;
+        const height = node.offsetHeight;
+        if (height <= 0) continue;
+        const prev = measuredHeightsRef.current.get(id);
+        if (prev !== undefined && Math.abs(prev - height) < 1) continue;
+        measuredHeightsRef.current.set(id, height);
+        changed = true;
+        if (prev !== undefined) {
+          const aboveViewport =
+            node.getBoundingClientRect().bottom <
+            el.getBoundingClientRect().top;
+          if (aboveViewport) {
+            el.scrollTop = anchoredScrollTop({
+              scrollTop: el.scrollTop,
+              heightDeltaAboveViewport: height - prev,
+              stickToBottom: stickToBottomRef.current,
+            });
+          }
+        }
+      }
+      if (changed)
+        setMeasuredHeights(new Map(measuredHeightsRef.current));
+    });
+    el.querySelectorAll('[data-virtual-id]').forEach((node) =>
+      observer.observe(node),
+    );
+    return () => observer.disconnect();
+    // Re-observe when the rendered window changes.
+  }, [scrollWindow, sortedMessages.length]);
+
   // Transcript scrolling: only the container scrolls (never the page —
   // scrollIntoView scrolls every ancestor and yanks the page up on
   // mobile with the keyboard open). Own message always comes into view;
@@ -1019,6 +1086,8 @@ export default function AIChat({
       wasNearBottom: stickToBottomRef.current,
     });
     if (action === 'scroll') {
+      // Render the tail window so the newest bubble exists to anchor to.
+      setScrollWindow(null);
       if (grew && crisisReply) {
         requestAnimationFrame(() => {
           if (!anchorCrisisReplyTop()) {
@@ -1056,6 +1125,48 @@ export default function AIChat({
       wasSticking: stickToBottomRef.current,
     });
     if (stickToBottomRef.current) setShowNewMessagePill(false);
+    // Move the virtual window with the reader. Keyboard scrolling the
+    // focused transcript region fires the same scroll events, so
+    // PageUp/Home/End keep working exactly as before.
+    const next = windowForScroll({
+      offsets: messageOffsetsRef.current,
+      scrollTop: el.scrollTop,
+      viewportHeight: el.clientHeight,
+    });
+    setScrollWindow((prev) => {
+      // Never unmount the bubble that currently holds keyboard focus
+      // (e.g. a Copy/Listen button): widen/shift the window to keep it.
+      const focusedId = (
+        document.activeElement?.closest?.('[data-message-id]') as
+          | HTMLElement
+          | null
+          | undefined
+      )?.dataset.messageId;
+      const focusedIndex = focusedId
+        ? sortedMessagesRef.current.findIndex((m) => m.id === focusedId)
+        : -1;
+      let { start, end } = next;
+      if (focusedIndex >= 0 && (focusedIndex < start || focusedIndex >= end)) {
+        if (focusedIndex < start) {
+          end = Math.min(
+            sortedMessagesRef.current.length,
+            focusedIndex + MAX_RENDERED_MESSAGES,
+          );
+          start = Math.max(0, end - MAX_RENDERED_MESSAGES);
+        } else {
+          start = focusedIndex - MAX_RENDERED_MESSAGES + 1;
+          end = focusedIndex + 1;
+        }
+      }
+      // Pinned to the bottom → tail window follows new messages. During
+      // a programmatic smooth scroll far from the bottom, let the
+      // window follow scrollTop instead of showing blank spacer.
+      const nearBottom =
+        el.scrollHeight - el.scrollTop - el.clientHeight < 240;
+      if (stickToBottomRef.current && nearBottom) return null;
+      if (prev && prev.start === start && prev.end === end) return prev;
+      return { start, end, anchorId: sortedMessagesRef.current[start]?.id };
+    });
   };
 
   // A genuine gesture means the reader is taking over: cancel the
@@ -1116,6 +1227,7 @@ export default function AIChat({
 
   const jumpToLatest = () => {
     stickToBottomRef.current = true;
+    setScrollWindow(null);
     setShowNewMessagePill(false);
     scrollToBottomGuarded();
   };
@@ -1902,14 +2014,35 @@ export default function AIChat({
     }
     return undefined;
   }, [sortedMessages]);
-  const renderedMessages = useMemo(
-    () =>
-      sortedMessages.length > visibleCount
-        ? sortedMessages.slice(-visibleCount)
-        : sortedMessages,
-    [sortedMessages, visibleCount],
+  const activeWindow: MessageWindow = (() => {
+    const count = sortedMessages.length;
+    if (!scrollWindow) return tailWindow(count);
+    const size = Math.min(
+      MAX_RENDERED_MESSAGES,
+      Math.max(0, scrollWindow.end - scrollWindow.start),
+    );
+    // Anchor to a message id so prepended history shifts the window
+    // with the reader's place instead of jumping.
+    const anchorIndex = scrollWindow.anchorId
+      ? sortedMessages.findIndex((m) => m.id === scrollWindow.anchorId)
+      : -1;
+    const wantedStart = anchorIndex >= 0 ? anchorIndex : scrollWindow.start;
+    const start = Math.min(
+      Math.max(0, wantedStart),
+      Math.max(0, count - size),
+    );
+    return { start, end: Math.min(count, start + size) };
+  })();
+  const renderedMessages = sortedMessages.slice(
+    activeWindow.start,
+    activeWindow.end,
   );
-  const hiddenCount = sortedMessages.length - renderedMessages.length;
+  const topSpacerHeight = messageOffsets[activeWindow.start] ?? 0;
+  const bottomSpacerHeight = Math.max(
+    0,
+    (messageOffsets[messageOffsets.length - 1] ?? 0) -
+      (messageOffsets[activeWindow.end] ?? 0),
+  );
   const crisisEmphasis = [input, pendingUserText, lastUserText ?? ''].some(
     (text) =>
       text.trim().length > 0 &&
@@ -2014,7 +2147,7 @@ export default function AIChat({
             // Crisis on a phone: the model toolbar steps aside so the
             // Kaan Pete Roi pill in the shortcut bar does not shrink
             // the transcript. Desktop keeps the toolbar.
-            className={`relative z-20 border-b border-night-700/70 px-1.5 py-0.5 sm:px-3 sm:py-1.5 ${crisisEmphasis ? 'max-sm:hidden' : ''}`}
+            className={`relative z-20 border-b border-night-700/70 px-1.5 py-0.5 [@media(max-height:600px)]:py-0 sm:px-3 sm:py-1.5 ${crisisEmphasis ? 'max-sm:hidden' : ''}`}
             onKeyDown={(e) => {
               if (e.key === 'Escape' && showChatInfo) {
                 setShowChatInfo(false);
@@ -2233,11 +2366,17 @@ export default function AIChat({
               onWheel={cancelProgrammaticScrollGuard}
               onTouchMove={cancelProgrammaticScrollGuard}
               onPointerDown={cancelProgrammaticScrollGuard}
+              onKeyDown={(e) => {
+                if (
+                  ['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown'].includes(e.key)
+                )
+                  cancelProgrammaticScrollGuard();
+              }}
               data-testid="chat-transcript"
               role="region"
               aria-label={t('chat.conversation')}
               tabIndex={0}
-              className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden focus-visible:-outline-offset-2! sm:px-6 sm:py-3"
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2 [overflow-anchor:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden focus-visible:-outline-offset-2! sm:px-6 sm:py-3"
             >
               <div className="mx-auto w-full max-w-[56rem] space-y-3">
                 {sortedMessages.length === 0 && !loading && (
@@ -2293,27 +2432,28 @@ export default function AIChat({
                   </div>
                 )}
 
-                {hiddenCount > 0 && (
-                  <div className="flex justify-center">
-                    <button
-                      type="button"
-                      onClick={() => setVisibleCount((n) => n + 100)}
-                      className="min-h-11 rounded-full border border-night-700 px-4 text-[13px] font-medium text-mist-300 hover:text-mist-50"
-                    >
-                      {tr(
-                        `Show earlier messages (${hiddenCount} more)`,
-                        `আগের বার্তাগুলো দেখুন (আরও ${hiddenCount}টি)`,
-                      )}
-                    </button>
-                  </div>
+                {topSpacerHeight > 0 && (
+                  <div
+                    aria-hidden="true"
+                    data-testid="transcript-top-spacer"
+                    style={{ height: topSpacerHeight, marginTop: 0 }}
+                  />
                 )}
 
-                {renderedMessages.map((m) => {
+                {renderedMessages.map((m, windowIndex) => {
                   const isLast =
                     m.id === sortedMessages[sortedMessages.length - 1]?.id;
                   return (
-                    <ChatMessageBubble
+                    <div
                       key={m.id}
+                      data-virtual-id={m.id}
+                      data-virtual-index={activeWindow.start + windowIndex}
+                      aria-setsize={sortedMessages.length}
+                      aria-posinset={activeWindow.start + windowIndex + 1}
+                      className="pb-3"
+                      style={{ marginTop: 0 }}
+                    >
+                    <ChatMessageBubble
                       message={m}
                       isSpeaking={speakingId === m.id}
                       copied={copiedId === m.id}
@@ -2331,15 +2471,24 @@ export default function AIChat({
                           : undefined
                       }
                     />
+                    </div>
                   );
                 })}
+
+                {bottomSpacerHeight > 0 && (
+                  <div
+                    aria-hidden="true"
+                    data-testid="transcript-bottom-spacer"
+                    style={{ height: bottomSpacerHeight, marginTop: 0 }}
+                  />
+                )}
 
                 {sending && pendingUserText && (
                   <div
                     className="flex justify-end"
                     data-testid="pending-user-message"
                   >
-                    <div className="max-w-[94%] sm:max-w-[82%] lg:max-w-[44rem] whitespace-pre-wrap rounded-3xl rounded-br-lg bg-glow-400/90 px-4 py-3 text-base leading-[1.6] text-on-accent opacity-80">
+                    <div className="max-w-[94%] sm:max-w-[82%] lg:max-w-[44rem] whitespace-pre-wrap wrap-anywhere rounded-3xl rounded-br-lg bg-glow-400/90 px-4 py-3 text-base leading-[1.6] text-on-accent opacity-80">
                       {pendingUserText}
                     </div>
                   </div>
@@ -2412,7 +2561,7 @@ export default function AIChat({
                           className="flex justify-end"
                           data-testid="unsaved-user-message"
                         >
-                          <div className="max-w-[94%] sm:max-w-[82%] lg:max-w-[44rem] whitespace-pre-wrap rounded-3xl rounded-br-lg border border-glow-400/30 bg-glow-500/15 px-4 py-3 text-base leading-[1.6] text-mist-50">
+                          <div className="max-w-[94%] sm:max-w-[82%] lg:max-w-[44rem] whitespace-pre-wrap wrap-anywhere rounded-3xl rounded-br-lg border border-glow-400/30 bg-glow-500/15 px-4 py-3 text-base leading-[1.6] text-mist-50">
                             {unsavedReply.userText}
                           </div>
                         </div>
@@ -2573,20 +2722,64 @@ export default function AIChat({
 
           <p
             data-testid="chat-not-professional-care"
-            className="mx-auto w-full max-w-[56rem] px-3 pt-1.5 text-center text-[11px] leading-snug text-mist-500"
+            className="mx-auto w-full max-w-[56rem] px-3 pt-1 text-center text-xs leading-tight text-mist-500 [@media(max-height:600px)]:pt-0.5 sm:pt-1.5 sm:leading-snug"
           >
-            {crisisEmphasis
-              ? // One line in crisis: the 999/Kaan pills below carry
-                // the numbers, and the transcript keeps its height.
-                tr(
-                  'Self-help companion — not a therapist or emergency service.',
-                  'সেলফ-হেল্প সঙ্গী — থেরাপিস্ট বা জরুরি সেবা নয়।',
-                )
-              : tr(
-                  'Self-help companion — not a therapist, doctor, or emergency service. It cannot diagnose or treat you. In danger, call 999 first.',
-                  'সেলফ-হেল্প সঙ্গী — থেরাপিস্ট, ডাক্তার বা জরুরি সেবা নয়। এটি রোগ নির্ণয় বা চিকিৎসা করতে পারে না। বিপদে প্রথমে 999-এ কল করুন।',
-                )}
+            {crisisEmphasis ? (
+              // One line in crisis: the 999/Kaan pills below carry
+              // the numbers, and the transcript keeps its height.
+              tr(
+                'Self-help companion — not a therapist or emergency service.',
+                'সেলফ-হেল্প সঙ্গী — থেরাপিস্ট বা জরুরি সেবা নয়।',
+              )
+            ) : (
+              <>
+                <span className="sm:hidden">
+                  {tr(
+                    'Self-help only — not a therapist. Danger? Call 999.',
+                    'সেলফ-হেল্প — থেরাপিস্ট নয়। বিপদে 999-এ কল করুন।',
+                  )}
+                </span>
+                <span className="hidden sm:inline">
+                  {tr(
+                    'Self-help companion — not a therapist, doctor, or emergency service. It cannot diagnose or treat you. In danger, call 999 first.',
+                    'সেলফ-হেল্প সঙ্গী — থেরাপিস্ট, ডাক্তার বা জরুরি সেবা নয়। এটি রোগ নির্ণয় বা চিকিৎসা করতে পারে না। বিপদে প্রথমে 999-এ কল করুন।',
+                  )}
+                </span>
+                <span className="sr-only sm:hidden">
+                  {' '}
+                  {tr(
+                    'Not a doctor or emergency service. It cannot diagnose or treat you.',
+                    'ডাক্তার বা জরুরি সেবা নয়। এটি রোগ নির্ণয় বা চিকিৎসা করতে পারে না।',
+                  )}
+                </span>
+              </>
+            )}
           </p>
+
+          {/* Companion entry card: one compact row above the panic
+              shortcut bar/composer so the transcript keeps its
+              height on a phone. Guest-visible. Hidden while the
+              latest message looks like a crisis — the 999/Kaan
+              pills own that moment, nothing competes with them. */}
+          {onOpenCompanion && !crisisEmphasis && (
+            <div className="mx-auto w-full max-w-[56rem] px-2 pt-1.5 sm:px-3">
+              <button
+                type="button"
+                onClick={onOpenCompanion}
+                className="flex min-h-11 w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-2xl border border-glow-400/30 bg-glow-500/10 px-3.5 py-2 text-left hover:bg-glow-500/20"
+              >
+                <span className="text-sm font-semibold text-glow-300">
+                  {tr('Talk with Joya/Joy', 'জয়া/জয়ের সঙ্গে কথা বলুন')}
+                </span>
+                <span className="text-xs text-mist-400">
+                  {tr(
+                    'Voice companion — not a counsellor or emergency service',
+                    'ভয়েস সঙ্গী — পরামর্শদাতা বা জরুরি সেবা নয়',
+                  )}
+                </span>
+              </button>
+            </div>
+          )}
 
           <PanicShortcutBar
             contact={panicContact}
@@ -2601,7 +2794,7 @@ export default function AIChat({
               is already named in the toolbar selector). Status that used
               to sit in the caption is announced via a polite live region,
               and the character count appears only near the keyless limit. */}
-          <div className="rounded-b-3xl border-t border-night-700/70 bg-night-950/75 p-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] sm:p-2.5">
+          <div className="rounded-b-3xl border-t border-night-700/70 bg-night-950/75 p-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] [@media(max-height:600px)]:p-0.5 sm:p-2.5">
             <div className="mx-auto flex w-full max-w-[56rem] min-w-0 items-end gap-1.5">
               <button
                 type="button"
