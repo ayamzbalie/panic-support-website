@@ -741,6 +741,7 @@ function Shell() {
         emergencyUid={user?.uid ?? null}
         emergencySenderName={user?.displayName ?? undefined}
         emergencySenderEmail={user?.email ?? undefined}
+        emergencyGetIdToken={user ? () => user.getIdToken() : undefined}
         guest={isGuest}
         compact={onChatScreen}
       />
