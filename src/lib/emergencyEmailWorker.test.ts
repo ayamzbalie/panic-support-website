@@ -256,8 +256,8 @@ async function harness(opts: {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url: String(url), init });
-    if (String(url).includes('securetoken')) return jwksFetch();
-    if (String(url).includes('firestore.googleapis.com')) {
+    if (new URL(String(url)).hostname === 'www.googleapis.com') return jwksFetch();
+    if (new URL(String(url)).hostname === 'firestore.googleapis.com') {
       if (opts.firestoreOk === false) {
         return { ok: false, status: 500, json: async () => ({}) } as Response;
       }
@@ -274,7 +274,7 @@ async function harness(opts: {
         }),
       } as Response;
     }
-    if (String(url).includes('api.brevo.com')) {
+    if (new URL(String(url)).hostname === 'api.brevo.com') {
       const status = opts.brevoStatus ?? 201;
       return {
         ok: status < 300, status,
@@ -306,8 +306,8 @@ async function harness(opts: {
   return { token, calls, fetchFn, env, request };
 }
 
-const brevoCalls = (calls: Array<{ url: string }>) =>
-  calls.filter((c) => c.url.includes('api.brevo.com'));
+const brevoCalls = (calls: Array<{ url: string; init?: RequestInit }>) =>
+  calls.filter((c) => new URL(c.url).hostname === 'api.brevo.com');
 
 describe('handleRequest', () => {
   it('sends via Brevo with sender/reply-to/text-only/idempotency header, no logging', async () => {
@@ -321,7 +321,14 @@ describe('handleRequest', () => {
       results: [{ contactId: 'c1', status: 'sent', provider: 'brevo' }],
     });
     expect(brevoCalls(h.calls)).toHaveLength(1);
-    const payload = JSON.parse(String(brevoCalls(h.calls)[0].init?.body)) as Record<string, any>;
+    const payload = JSON.parse(String(brevoCalls(h.calls)[0].init?.body)) as {
+      sender: { email: string };
+      replyTo: { email: string };
+      to: unknown;
+      textContent: string;
+      htmlContent?: unknown;
+      headers: { idempotencyKey: string };
+    };
     expect(payload.sender.email).toBe('sender@example.com');
     expect(payload.replyTo.email).toBe('abid@example.com');
     expect(payload.to).toEqual([{ email: 'amma@example.com', name: 'Amma' }]);
