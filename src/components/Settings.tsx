@@ -1780,7 +1780,7 @@ export default function Settings({
                 <button
                   type="button"
                   onClick={() => void saveModel()}
-                  className="shrink-0 rounded-2xl border border-night-600/60 px-4 text-sm text-mist-300 hover:bg-night-850"
+                  className="min-h-11 shrink-0 rounded-2xl border border-night-700/70 px-4 text-sm font-medium text-mist-300 hover:bg-night-850 hover:text-mist-100"
                 >
                   {tr('Save', 'সংরক্ষণ করুন')}
                 </button>

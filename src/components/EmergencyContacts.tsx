@@ -35,15 +35,11 @@ import {
 } from '../lib/emergencyContacts';
 import { Card, Field, GhostButton, PrimaryButton, SectionTitle } from './ui';
 
-const inputClass =
-  'w-full min-h-12 rounded-2xl border border-night-600/70 bg-night-900/60 px-4 py-3 text-base text-mist-50 placeholder:text-mist-400 focus:border-glow-400/60 focus:outline-none';
-
-
 const callLinkClass =
-  'inline-flex min-h-12 shrink-0 items-center justify-center rounded-full bg-glow-400 px-5 py-3 font-semibold text-on-accent hover:bg-glow-300 active:scale-[0.99] transition-transform';
+  'inline-flex min-h-12 w-full shrink-0 items-center justify-center rounded-full bg-glow-400 px-5 py-3 font-semibold text-on-accent hover:bg-glow-300 active:scale-[0.99] transition-transform sm:w-auto';
 
 const smallButtonClass =
-  'inline-flex min-h-11 items-center justify-center rounded-full border border-night-600/70 px-4 py-2 text-sm font-medium text-mist-300 hover:bg-night-850 hover:text-mist-100 active:scale-[0.99]';
+  'inline-flex min-h-11 items-center justify-center rounded-full border border-night-700/70 px-4 py-2 text-sm font-medium text-mist-300 hover:bg-night-850 hover:text-mist-100 active:scale-[0.99]';
 
 function useEmergencyContactsState(
   includePersonal = true,
@@ -81,7 +77,7 @@ function HelplineRow({
   const name = helpline.name[language];
   return (
     <li className="rounded-2xl border border-night-600/60 bg-night-900/40 p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1">
           <p className="font-medium text-mist-50">{name}</p>
           <p className="mt-0.5 text-lg font-semibold tracking-wide text-mist-100">
@@ -104,7 +100,7 @@ function HelplineRow({
                   href={helpline.sourceUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-11 items-center underline decoration-mist-500 underline-offset-2 hover:text-mist-100"
+                  className="inline-flex min-h-11 items-center break-words underline decoration-mist-500 underline-offset-2 hover:text-mist-100"
                 >
                   {helpline.sourceName[language]}
                 </a>
@@ -162,7 +158,7 @@ function OwnContactRow({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   return (
     <li className="rounded-2xl border border-night-600/60 bg-night-900/40 p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1">
           <p className="font-medium text-mist-50">{contact.name}</p>
           <p className="mt-0.5 text-lg font-semibold tracking-wide text-mist-100">
@@ -552,7 +548,6 @@ export default function EmergencyContacts({
             )}
             autoComplete="name"
             enterKeyHint="next"
-            className={inputClass}
           />
         </Field>
         <Field
@@ -573,7 +568,6 @@ export default function EmergencyContacts({
             inputMode="tel"
             autoComplete="tel"
             enterKeyHint="next"
-            className={inputClass}
           />
         </Field>
         </div>
@@ -590,7 +584,6 @@ export default function EmergencyContacts({
               'যেমন: কাছেই থাকে, যেকোনো সময় কল করা যায়',
             )}
             enterKeyHint="done"
-            className={inputClass}
           />
         </Field>
         {formError && !formErrorField && (
