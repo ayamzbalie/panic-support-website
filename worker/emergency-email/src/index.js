@@ -1,59 +1,133 @@
 /**
  * Free emergency-email Worker for Panic Support (issue #122).
  *
- * Cloudflare Workers Free + Brevo Free transactional email. This is the
- * only server-side piece: it holds the Brevo API key as a Worker secret
- * (never in the repo, the client bundle, or chat) and sends emergency
- * email to a signed-in user's own saved trusted contacts.
+ * Cloudflare Workers Free + Brevo Free transactional email. Holds the
+ * Brevo API key as a Worker secret (never in repo/client/chat).
  *
- * Safety contract:
- * - The client sends contact IDs only. Recipient email addresses in the
- *   request body are rejected, so this can never become a spam relay:
- *   addresses are resolved server-side from
- *   users/{uid}/settings/trustedContacts in Firestore, read with the
- *   caller's own Firebase ID token (Firestore rules still apply).
- * - The Firebase ID token is fully verified (RS256 signature against
- *   Google's securetoken JWKS, iss/aud/exp/iat/sub) before anything.
- * - Explicit per-alert user action happens in the app UI; this Worker
- *   only sends when called with a valid token + confirmation payload.
- * - Rate limits + idempotency use the optional RATE_LIMIT_KV binding.
- *   Without KV the Worker still works, but KV setup is REQUIRED for
- *   production abuse protection (see README in this folder).
- * - Nothing about the message, recipients, or location is logged.
- * - "sent" means Brevo accepted the email for delivery; delivery to
- *   the inbox is never claimed. This is not an emergency service.
+ * Anti-spam-relay contract (security review, 2026-12-28):
+ * - NO free-form subject/message from the client. The client sends a
+ *   templateId from a fixed allowlist plus structured fields (note
+ *   capped at 500 chars, symptoms from a fixed allowlist, optional
+ *   validated/rounded location). Subject/body are built server-side
+ *   with a 999 / not-an-emergency-service footer.
+ * - Contact IDs only; recipient addresses are resolved server-side
+ *   from users/{uid}/settings/trustedContacts, read with the caller's
+ *   own Firebase ID token. Client-supplied addresses are rejected.
+ * - Token fully verified (RS256 pinned, kid required, JWKS with one
+ *   refetch on unknown kid, iss/aud/exp/iat/auth_time/sub) and must
+ *   mirror firestore.rules isVerifiedUser(): email_verified, or
+ *   github.com/google.com sign-in provider. Anonymous is rejected.
+ * - KV (RATE_LIMIT_KV) is REQUIRED in production: unbound -> 503
+ *   (client falls back) unless ALLOW_UNBOUND_KV_DEV="true" for local
+ *   dev only. Caps: per-user 3/hour + 10/day, per-recipient (hashed)
+ *   2/day, global 250/day, max 10 recipients, deduped. Counters and
+ *   the idempotency record are reserved BEFORE sending; replaying a
+ *   completed key returns stored results with zero extra sends.
+ *   KV is eventually consistent, so caps are soft abuse damping;
+ *   Brevo's 300/day free cap is the backstop.
+ * - Kill switch: EMERGENCY_EMAIL_DISABLED="true" -> 503 fallback.
+ * - CORS: exact-origin allowlist from ALLOWED_ORIGINS; default is
+ *   only https://anotherpanicattack.web.app (no wildcard, no
+ *   localhost in production by default).
+ * - Nothing sensitive is logged: no contactIds, emails, message,
+ *   location, or raw uid. KV keys use SHA-256 hashes, TTL <= 48h.
+ * - "sent" means handed to Brevo, never inbox-delivered. Brevo error
+ *   bodies/secrets are never echoed. This is not an emergency service.
  */
 
-export const DEFAULT_ALLOWED_ORIGINS = [
-  'https://anotherpanicattack.web.app',
-  'http://localhost:5173',
-];
+export const DEFAULT_ALLOWED_ORIGINS = ['https://anotherpanicattack.web.app'];
 
 export const LIMITS = {
   maxContactIds: 10,
   maxContactIdLength: 128,
-  maxSubjectLength: 160,
-  maxMessageLength: 4000,
+  maxNoteLength: 500,
   maxSenderNameLength: 80,
-  hourlySendsPerUser: 5,
+  maxSymptoms: 9,
+  hourlySendsPerUser: 3,
   dailySendsPerUser: 10,
+  dailySendsPerRecipient: 2,
+  dailySendsGlobal: 250,
 };
+
+export const TEMPLATES = {
+  panic: {
+    subject: {
+      en: 'Please check on me now: Panic wave',
+      bn: 'দয়া করে এখনই আমার খোঁজ নিন: প্যানিকের ঢেউ',
+    },
+    body: {
+      en: "I'm having a panic wave right now and I don't feel able to judge how I am. Could you call or stay on text with me for a few minutes? If I stop replying or say I have chest pain, trouble breathing, or feel faint, please call 999.",
+      bn: 'আমার এখন প্যানিকের ঢেউ চলছে, আর নিজের অবস্থা বিচার করার মতো অবস্থায় আমি নেই। আপনি কি কল করতে বা কয়েক মিনিট মেসেজে আমার সঙ্গে থাকতে পারবেন? আমি উত্তর দেওয়া বন্ধ করলে, বা বুকে ব্যথা, শ্বাসকষ্ট বা অজ্ঞান লাগার কথা বললে, দয়া করে 999-এ কল করুন।',
+    },
+  },
+  anxiety: {
+    subject: {
+      en: 'Please check on me now: Heavy anxiety',
+      bn: 'দয়া করে এখনই আমার খোঁজ নিন: ভারী উদ্বেগ',
+    },
+    body: {
+      en: 'My anxiety is really loud right now and I could use a calm voice. Are you free to talk briefly?',
+      bn: 'আমার উদ্বেগ এখন খুব জোরে অনুভূত হচ্ছে, একটি শান্ত কণ্ঠ পেলে ভালো হতো। অল্প সময় কথা বলতে পারবেন?',
+    },
+  },
+  low: {
+    subject: {
+      en: 'Please check on me now: Low / depressed day',
+      bn: 'দয়া করে এখনই আমার খোঁজ নিন: মন খারাপ / বিষণ্ণ দিন',
+    },
+    body: {
+      en: "I'm having a really heavy, low-energy day and don't want to isolate. Just wanted to check in with you.",
+      bn: 'আজ আমার দিনটা খুব ভারী ও শক্তিহীন লাগছে, একা হয়ে যেতে চাই না। শুধু আপনার সঙ্গে যোগাযোগ করতে চেয়েছিলাম।',
+    },
+  },
+  quick: {
+    subject: {
+      en: 'I need support right now',
+      bn: 'আমার এখন সহায়তা দরকার',
+    },
+    body: {
+      en: "I need support right now. I'm having a difficult moment — please call or message me when you see this.",
+      bn: 'আমার এখন সহায়তা দরকার। আমি কঠিন সময় পার করছি — দেখলেই দয়া করে কল বা মেসেজ করো।',
+    },
+  },
+};
+
+export const ALLOWED_SYMPTOMS = [
+  'Racing or pounding heart',
+  'Shortness of breath',
+  'Dizziness or lightheadedness',
+  'Chest tightness or pain',
+  'Sweating or chills',
+  'Trembling or shaking',
+  'Nausea or stomach upset',
+  'Feeling detached or unreal',
+  'Heavy sadness / exhaustion',
+];
 
 const JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
 const BREVO_SEND_URL = 'https://api.brevo.com/v3/smtp/email';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+const stripCrLf = (value) => String(value).replace(/[\r\n]+/g, ' ').trim();
+
+export async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(String(value)),
+  );
+  return [...new Uint8Array(digest)]
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 /* ------------------------------------------------------------------ */
-/* Small pure helpers (unit-tested from src/lib)                       */
+/* Pure helpers (unit-tested from src/lib)                             */
 /* ------------------------------------------------------------------ */
 
 export function allowedOrigins(env = {}) {
   const raw = typeof env.ALLOWED_ORIGINS === 'string' ? env.ALLOWED_ORIGINS : '';
-  const list = raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const list = raw.split(',').map((s) => s.trim()).filter(Boolean);
   return list.length > 0 ? list : [...DEFAULT_ALLOWED_ORIGINS];
 }
 
@@ -69,17 +143,22 @@ export function corsHeaders(origin, env = {}) {
 }
 
 /**
- * Validate the request body. Returns { ok: true, value } or
- * { ok: false, error }. Recipient addresses are never accepted.
+ * Validate the structured request body. Free-form subject/message and
+ * recipient addresses are rejected outright.
  */
 export function validateBody(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return { ok: false, error: 'invalid_body' };
   }
-  for (const field of ['to', 'toEmail', 'email', 'recipients', 'cc', 'bcc']) {
-    if (field in body) return { ok: false, error: 'recipient_not_allowed' };
+  for (const field of [
+    'to', 'toEmail', 'email', 'recipients', 'cc', 'bcc', 'subject', 'message',
+  ]) {
+    if (field in body) return { ok: false, error: 'field_not_allowed' };
   }
-  const { contactIds, subject, message, senderName, idempotencyKey } = body;
+  const {
+    contactIds, templateId, lang, note, symptoms,
+    includeLocation, location, senderName, idempotencyKey,
+  } = body;
   if (
     !Array.isArray(contactIds) ||
     contactIds.length === 0 ||
@@ -93,19 +172,45 @@ export function validateBody(body) {
   ) {
     return { ok: false, error: 'invalid_contact_ids' };
   }
-  if (
-    typeof subject !== 'string' ||
-    subject.trim() === '' ||
-    subject.length > LIMITS.maxSubjectLength
-  ) {
-    return { ok: false, error: 'invalid_subject' };
+  if (typeof templateId !== 'string' || !(templateId in TEMPLATES)) {
+    return { ok: false, error: 'invalid_template' };
   }
+  const language = lang === 'bn' ? 'bn' : lang === undefined || lang === 'en' ? 'en' : null;
+  if (!language) return { ok: false, error: 'invalid_lang' };
   if (
-    typeof message !== 'string' ||
-    message.trim() === '' ||
-    message.length > LIMITS.maxMessageLength
+    note !== undefined &&
+    (typeof note !== 'string' || note.length > LIMITS.maxNoteLength)
   ) {
-    return { ok: false, error: 'invalid_message' };
+    return { ok: false, error: 'invalid_note' };
+  }
+  let cleanSymptoms = [];
+  if (symptoms !== undefined) {
+    if (
+      !Array.isArray(symptoms) ||
+      symptoms.length > LIMITS.maxSymptoms ||
+      symptoms.some((s) => !ALLOWED_SYMPTOMS.includes(s))
+    ) {
+      return { ok: false, error: 'invalid_symptoms' };
+    }
+    cleanSymptoms = [...new Set(symptoms)];
+  }
+  let cleanLocation;
+  if (includeLocation === true) {
+    const lat = location?.latitude;
+    const lng = location?.longitude;
+    if (
+      typeof lat !== 'number' || typeof lng !== 'number' ||
+      !Number.isFinite(lat) || !Number.isFinite(lng) ||
+      lat < -90 || lat > 90 || lng < -180 || lng > 180
+    ) {
+      return { ok: false, error: 'invalid_location' };
+    }
+    cleanLocation = {
+      latitude: Math.round(lat * 10000) / 10000,
+      longitude: Math.round(lng * 10000) / 10000,
+    };
+  } else if (includeLocation !== undefined && includeLocation !== false) {
+    return { ok: false, error: 'invalid_location' };
   }
   if (
     senderName !== undefined &&
@@ -125,40 +230,67 @@ export function validateBody(body) {
     ok: true,
     value: {
       contactIds: [...new Set(contactIds.map((id) => id.trim()))],
-      subject: subject.trim(),
-      message,
-      senderName: senderName?.trim() || undefined,
+      templateId,
+      lang: language,
+      note: note?.trim() ? stripCrLf(note).slice(0, LIMITS.maxNoteLength) : undefined,
+      symptoms: cleanSymptoms,
+      location: cleanLocation,
+      senderName: senderName ? stripCrLf(senderName) : undefined,
       idempotencyKey,
     },
   };
 }
 
-/** Parse a Firestore REST document into trusted contacts. */
+/** Build subject/body server-side from the template allowlist. */
+export function buildEmailText(value) {
+  const template = TEMPLATES[value.templateId];
+  const lang = value.lang === 'bn' ? 'bn' : 'en';
+  const lines = [template.body[lang]];
+  if (value.symptoms?.length) {
+    lines.push(
+      lang === 'bn'
+        ? `লক্ষণ: ${value.symptoms.join(', ')}`
+        : `Symptoms: ${value.symptoms.join(', ')}`,
+    );
+  }
+  if (value.note) lines.push(value.note);
+  if (value.location) {
+    lines.push(
+      `${lang === 'bn' ? 'আমার অবস্থান' : 'My location'}: https://maps.google.com/?q=${value.location.latitude},${value.location.longitude}`,
+    );
+  }
+  if (value.senderName) lines.push(`— ${value.senderName}`);
+  lines.push(
+    lang === 'bn'
+      ? 'Panic Support অ্যাপ থেকে পাঠানো। এটি জরুরি সেবা নয় — তাৎক্ষণিক বিপদে 999-এ কল করুন।'
+      : 'Sent via the Panic Support app. This is not an emergency service — in immediate danger, call 999.',
+  );
+  return { subject: template.subject[lang], text: lines.join('\n\n') };
+}
+
+/** Parse a Firestore REST document into trusted contacts, defensively. */
 export function parseTrustedContactsDoc(doc) {
-  const values =
-    doc?.fields?.contacts?.arrayValue?.values ??
-    doc?.fields?.contacts?.arrayValue?.value ??
-    [];
+  const values = doc?.fields?.contacts?.arrayValue?.values;
   if (!Array.isArray(values)) return [];
   const contacts = [];
-  for (const entry of values) {
+  for (const entry of values.slice(0, 100)) {
     const fields = entry?.mapValue?.fields ?? {};
     const str = (name) =>
       typeof fields[name]?.stringValue === 'string'
         ? fields[name].stringValue
         : undefined;
     const id = str('id');
-    if (!id) continue;
-    contacts.push({ id, name: str('name'), email: str('email') });
+    if (!id || id.length > LIMITS.maxContactIdLength) continue;
+    const email = str('email') ? stripCrLf(str('email')) : undefined;
+    contacts.push({
+      id,
+      name: str('name') ? stripCrLf(str('name')).slice(0, 80) : undefined,
+      email: email && email.length <= 254 ? email : undefined,
+    });
   }
   return contacts;
 }
 
-/**
- * Resolve requested contact IDs against the user's saved contacts.
- * Unknown IDs and contacts without a valid email are rejected
- * per-contact; they are never sent to.
- */
 export function resolveRecipients(contactIds, savedContacts) {
   const byId = new Map(savedContacts.map((c) => [c.id, c]));
   return contactIds.map((contactId) => {
@@ -172,55 +304,69 @@ export function resolveRecipients(contactIds, savedContacts) {
   });
 }
 
-export function rateLimitKeys(uid, now = new Date()) {
-  const iso = now.toISOString();
-  return {
-    hourly: `rl:${uid}:h:${iso.slice(0, 13)}`,
-    daily: `rl:${uid}:d:${iso.slice(0, 10)}`,
-  };
+/* ------------------------------------------------------------------ */
+/* KV rate limits + idempotency (hashed keys, reserve-before-send)     */
+/* ------------------------------------------------------------------ */
+
+async function bumpCounter(kv, key, cap, ttlSeconds) {
+  const current = Number.parseInt((await kv.get(key)) ?? '0', 10) || 0;
+  if (current >= cap) return false;
+  await kv.put(key, String(current + 1), { expirationTtl: ttlSeconds });
+  return true;
 }
 
 /**
- * KV-backed per-user rate limit + idempotency. `kv` is a Workers KV
- * namespace (get/put). Returns { allowed, duplicateResults? }.
- * KV is eventually consistent, so this is abuse damping, not a hard
- * quota; Brevo's own free-tier cap (300/day) is the backstop.
+ * Reserve idempotency + per-user/global counters before any send.
+ * Returns { state: 'reserved'|'duplicate'|'in_progress'|'rate_limited',
+ * idemKey?, duplicateResults? }.
  */
-export async function checkRateLimitAndIdempotency(kv, uid, idempotencyKey, now = new Date()) {
-  if (!kv) return { allowed: true, kvBound: false };
-  const idemKey = `idem:${uid}:${idempotencyKey}`;
+export async function reserveSend(kv, uid, idempotencyKey, now = new Date()) {
+  const uidHash = (await sha256Hex(uid)).slice(0, 32);
+  const idemKey = `idem:${uidHash}:${await sha256Hex(idempotencyKey)}`;
   const previous = await kv.get(idemKey);
   if (previous) {
     try {
-      return { allowed: true, kvBound: true, duplicateResults: JSON.parse(previous) };
-    } catch {
-      return { allowed: true, kvBound: true, duplicateResults: [] };
-    }
+      const parsed = JSON.parse(previous);
+      if (parsed?.state === 'done' && Array.isArray(parsed.results)) {
+        return { state: 'duplicate', duplicateResults: parsed.results };
+      }
+    } catch { /* fall through to in-progress */ }
+    return { state: 'in_progress' };
   }
-  const keys = rateLimitKeys(uid, now);
-  const [hourlyRaw, dailyRaw] = await Promise.all([
-    kv.get(keys.hourly),
-    kv.get(keys.daily),
-  ]);
-  const hourly = Number.parseInt(hourlyRaw ?? '0', 10) || 0;
-  const daily = Number.parseInt(dailyRaw ?? '0', 10) || 0;
-  if (hourly >= LIMITS.hourlySendsPerUser || daily >= LIMITS.dailySendsPerUser) {
-    return { allowed: false, kvBound: true, error: 'rate_limited' };
+  const iso = now.toISOString();
+  const hourKey = `rl:u:${uidHash}:h:${iso.slice(0, 13)}`;
+  const dayKey = `rl:u:${uidHash}:d:${iso.slice(0, 10)}`;
+  const globalKey = `rl:g:d:${iso.slice(0, 10)}`;
+  if (!(await bumpCounter(kv, hourKey, LIMITS.hourlySendsPerUser, 3600))) {
+    return { state: 'rate_limited' };
   }
-  await Promise.all([
-    kv.put(keys.hourly, String(hourly + 1), { expirationTtl: 3600 }),
-    kv.put(keys.daily, String(daily + 1), { expirationTtl: 86400 }),
-  ]);
-  return { allowed: true, kvBound: true, idemKey };
+  if (!(await bumpCounter(kv, dayKey, LIMITS.dailySendsPerUser, 172800))) {
+    return { state: 'rate_limited' };
+  }
+  if (!(await bumpCounter(kv, globalKey, LIMITS.dailySendsGlobal, 172800))) {
+    return { state: 'rate_limited' };
+  }
+  await kv.put(idemKey, JSON.stringify({ state: 'pending' }), {
+    expirationTtl: 172800,
+  });
+  return { state: 'reserved', idemKey };
 }
 
-export async function recordIdempotency(kv, idemKey, results) {
+export async function reserveRecipient(kv, email, now = new Date()) {
+  const hash = (await sha256Hex(email.toLowerCase())).slice(0, 32);
+  const key = `rl:r:${hash}:d:${now.toISOString().slice(0, 10)}`;
+  return bumpCounter(kv, key, LIMITS.dailySendsPerRecipient, 172800);
+}
+
+export async function completeSend(kv, idemKey, results) {
   if (!kv || !idemKey) return;
-  await kv.put(idemKey, JSON.stringify(results), { expirationTtl: 86400 });
+  await kv.put(idemKey, JSON.stringify({ state: 'done', results }), {
+    expirationTtl: 172800,
+  });
 }
 
 /* ------------------------------------------------------------------ */
-/* Firebase ID-token verification (RS256 via Google JWKS)              */
+/* Firebase ID-token verification                                      */
 /* ------------------------------------------------------------------ */
 
 function base64UrlToBytes(segment) {
@@ -236,6 +382,24 @@ function decodeJsonSegment(segment) {
 }
 
 let jwksCache = { keys: null, fetchedAt: 0 };
+
+async function fetchJwks(fetchFn, force = false) {
+  if (!force && jwksCache.keys && Date.now() - jwksCache.fetchedAt < 3600_000) {
+    return jwksCache.keys;
+  }
+  const res = await fetchFn(JWKS_URL);
+  if (!res.ok) return null;
+  const jwks = await res.json();
+  jwksCache = { keys: jwks.keys ?? [], fetchedAt: Date.now() };
+  return jwksCache.keys;
+}
+
+/** Mirror of firestore.rules isVerifiedUser(). */
+export function isVerifiedPayload(payload) {
+  if (payload?.email_verified === true) return true;
+  const provider = payload?.firebase?.sign_in_provider;
+  return provider === 'github.com' || provider === 'google.com';
+}
 
 export async function verifyFirebaseIdToken(
   token,
@@ -253,26 +417,25 @@ export async function verifyFirebaseIdToken(
   } catch {
     return null;
   }
-  if (header.alg !== 'RS256' || typeof header.kid !== 'string') return null;
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    return null;
+  }
   if (payload.iss !== `https://securetoken.google.com/${projectId}`) return null;
   if (payload.aud !== projectId) return null;
   if (typeof payload.sub !== 'string' || payload.sub === '') return null;
   if (typeof payload.exp !== 'number' || payload.exp <= nowSeconds) return null;
   if (typeof payload.iat !== 'number' || payload.iat > nowSeconds + 300) return null;
-  if (
-    typeof payload.auth_time !== 'number' ||
-    payload.auth_time > nowSeconds + 300
-  ) {
+  if (typeof payload.auth_time !== 'number' || payload.auth_time > nowSeconds + 300) {
     return null;
   }
+  if (!isVerifiedPayload(payload)) return null;
 
-  if (!jwksCache.keys || Date.now() - jwksCache.fetchedAt > 3600_000) {
-    const res = await fetchFn(JWKS_URL);
-    if (!res.ok) return null;
-    const jwks = await res.json();
-    jwksCache = { keys: jwks.keys ?? [], fetchedAt: Date.now() };
+  let keys = await fetchJwks(fetchFn);
+  let jwk = keys?.find((k) => k.kid === header.kid);
+  if (!jwk) {
+    keys = await fetchJwks(fetchFn, true);
+    jwk = keys?.find((k) => k.kid === header.kid);
   }
-  const jwk = jwksCache.keys.find((k) => k.kid === header.kid);
   if (!jwk) return null;
   let key;
   try {
@@ -295,8 +458,10 @@ export async function verifyFirebaseIdToken(
   if (!valid) return null;
   return {
     uid: payload.sub,
-    email: typeof payload.email === 'string' ? payload.email : undefined,
-    emailVerified: payload.email_verified === true,
+    email:
+      payload.email_verified === true && typeof payload.email === 'string'
+        ? stripCrLf(payload.email)
+        : undefined,
   };
 }
 
@@ -313,27 +478,29 @@ export async function loadSavedContacts(projectId, uid, idToken, fetchFn = fetch
     headers: { Authorization: `Bearer ${idToken}` },
   });
   if (res.status === 404) return [];
-  if (!res.ok) throw new Error(`firestore_${res.status}`);
+  if (!res.ok) throw new Error('contacts_unavailable');
   return parseTrustedContactsDoc(await res.json());
 }
 
-export async function sendViaBrevo(env, { recipient, subject, message, senderName, replyToEmail }, fetchFn = fetch) {
-  const text = senderName
-    ? `${message}\n\n— ${senderName} (via Panic Support)`
-    : message;
+export async function sendViaBrevo(
+  env,
+  { recipient, subject, text, replyToEmail, idempotencyKey },
+  fetchFn = fetch,
+) {
   const payload = {
     sender: {
-      email: env.BREVO_SENDER_EMAIL,
-      name: env.BREVO_SENDER_NAME || 'Panic Support',
+      email: stripCrLf(env.BREVO_SENDER_EMAIL),
+      name: stripCrLf(env.BREVO_SENDER_NAME || 'Panic Support'),
     },
     to: [
       recipient.name
-        ? { email: recipient.email, name: recipient.name }
+        ? { email: recipient.email, name: stripCrLf(recipient.name) }
         : { email: recipient.email },
     ],
-    subject,
+    subject: stripCrLf(subject),
     textContent: text,
     tags: ['panic-support-emergency'],
+    headers: { idempotencyKey },
   };
   if (replyToEmail && EMAIL_RE.test(replyToEmail)) {
     payload.replyTo = { email: replyToEmail };
@@ -347,12 +514,9 @@ export async function sendViaBrevo(env, { recipient, subject, message, senderNam
     },
     body: JSON.stringify(payload),
   });
+  // Never echo Brevo error bodies (may contain account detail).
   if (res.ok) return { status: 'sent', provider: 'brevo' };
-  return {
-    status: 'failed',
-    provider: 'brevo',
-    error: `brevo_http_${res.status}`,
-  };
+  return { status: 'failed', provider: 'brevo', error: `brevo_http_${res.status}` };
 }
 
 /* ------------------------------------------------------------------ */
@@ -366,6 +530,14 @@ function jsonResponse(body, status, cors) {
   });
 }
 
+const failedResults = (contactIds, error) =>
+  contactIds.map((contactId) => ({
+    contactId,
+    status: 'failed',
+    provider: 'brevo',
+    error,
+  }));
+
 export async function handleRequest(request, env = {}, deps = {}) {
   const fetchFn = deps.fetchFn ?? fetch;
   const origin = request.headers.get('Origin');
@@ -378,8 +550,17 @@ export async function handleRequest(request, env = {}, deps = {}) {
   if (request.method !== 'POST') {
     return jsonResponse({ error: 'method_not_allowed' }, 405, cors);
   }
-  if (origin && !cors) {
-    return jsonResponse({ error: 'origin_not_allowed' }, 403, null);
+  if (!cors) return jsonResponse({ error: 'origin_not_allowed' }, 403, null);
+
+  if (env.EMERGENCY_EMAIL_DISABLED === 'true') {
+    return jsonResponse({ error: 'email_disabled' }, 503, cors);
+  }
+  const kv = env.RATE_LIMIT_KV ?? null;
+  if (!kv && env.ALLOW_UNBOUND_KV_DEV !== 'true') {
+    return jsonResponse({ error: 'email_not_configured' }, 503, cors);
+  }
+  if (!env.BREVO_API_KEY || !env.BREVO_SENDER_EMAIL) {
+    return jsonResponse({ error: 'email_not_configured' }, 503, cors);
   }
 
   const projectId = env.FIREBASE_PROJECT_ID || 'anotherpanicattack';
@@ -400,67 +581,41 @@ export async function handleRequest(request, env = {}, deps = {}) {
   }
   const validated = validateBody(body);
   if (!validated.ok) return jsonResponse({ error: validated.error }, 400, cors);
-  const { contactIds, subject, message, senderName, idempotencyKey } =
-    validated.value;
+  const value = validated.value;
 
-  if (!env.BREVO_API_KEY || !env.BREVO_SENDER_EMAIL) {
-    return jsonResponse(
-      {
-        error: 'email_not_configured',
-        results: contactIds.map((contactId) => ({
-          contactId,
-          status: 'failed',
-          provider: 'brevo',
-          error: 'email_not_configured',
-        })),
-      },
-      503,
-      cors,
-    );
-  }
-
-  const kv = env.RATE_LIMIT_KV ?? null;
-  const gate = await checkRateLimitAndIdempotency(
-    kv,
-    caller.uid,
-    idempotencyKey,
-  );
-  if (gate.duplicateResults) {
-    return jsonResponse(
-      { results: gate.duplicateResults, duplicate: true },
-      200,
-      cors,
-    );
-  }
-  if (!gate.allowed) {
-    return jsonResponse(
-      {
-        error: 'rate_limited',
-        results: contactIds.map((contactId) => ({
-          contactId,
-          status: 'failed',
-          provider: 'brevo',
-          error: 'rate_limited',
-        })),
-      },
-      429,
-      cors,
-    );
+  let reservation = { state: 'reserved', idemKey: null };
+  if (kv) {
+    reservation = await reserveSend(kv, caller.uid, value.idempotencyKey);
+    if (reservation.state === 'duplicate') {
+      return jsonResponse(
+        { results: reservation.duplicateResults, duplicate: true },
+        200,
+        cors,
+      );
+    }
+    if (reservation.state === 'in_progress') {
+      return jsonResponse({ error: 'duplicate_in_progress' }, 409, cors);
+    }
+    if (reservation.state === 'rate_limited') {
+      return jsonResponse(
+        { error: 'rate_limited', results: failedResults(value.contactIds, 'rate_limited') },
+        429,
+        cors,
+      );
+    }
   }
 
   let savedContacts;
   try {
-    savedContacts = await loadSavedContacts(
-      projectId,
-      caller.uid,
-      idToken,
-      fetchFn,
-    );
+    savedContacts = await loadSavedContacts(projectId, caller.uid, idToken, fetchFn);
   } catch {
-    return jsonResponse({ error: 'contacts_unavailable' }, 502, cors);
+    const results = failedResults(value.contactIds, 'contacts_unavailable');
+    await completeSend(kv, reservation.idemKey, results);
+    return jsonResponse({ error: 'contacts_unavailable', results }, 502, cors);
   }
 
-  const recipients = resolveRecipients(contactIds, savedContacts);
+  const { subject, text } = buildEmailText(value);
+  const recipients = resolveRecipients(value.contactIds, savedContacts);
   const results = [];
   for (const recipient of recipients) {
     if (!recipient.ok) {
@@ -472,15 +627,24 @@ export async function handleRequest(request, env = {}, deps = {}) {
       });
       continue;
     }
+    if (kv && !(await reserveRecipient(kv, recipient.email))) {
+      results.push({
+        contactId: recipient.contactId,
+        status: 'failed',
+        provider: 'brevo',
+        error: 'recipient_rate_limited',
+      });
+      continue;
+    }
     try {
       const sent = await sendViaBrevo(
         env,
         {
           recipient,
           subject,
-          message,
-          senderName,
-          replyToEmail: caller.emailVerified ? caller.email : undefined,
+          text,
+          replyToEmail: caller.email,
+          idempotencyKey: `${value.idempotencyKey}:${recipient.contactId}`,
         },
         fetchFn,
       );
@@ -495,7 +659,7 @@ export async function handleRequest(request, env = {}, deps = {}) {
     }
   }
 
-  await recordIdempotency(kv, gate.idemKey, results);
+  await completeSend(kv, reservation.idemKey, results);
   return jsonResponse({ results }, 200, cors);
 }
 
