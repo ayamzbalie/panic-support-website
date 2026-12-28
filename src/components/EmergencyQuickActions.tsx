@@ -51,6 +51,7 @@ export function EmergencyQuickActions({
   onAddContact,
   contactsOverride,
   sendEmail = sendAutoEmailToContacts,
+  getIdToken,
 }: {
   uid?: string | null;
   senderName?: string;
@@ -60,6 +61,8 @@ export function EmergencyQuickActions({
   /** Test seam; production reads the encrypted local trusted list. */
   contactsOverride?: TrustedContact[];
   sendEmail?: typeof sendAutoEmailToContacts;
+  /** Signed-in ID-token getter for the free Worker/Brevo path. */
+  getIdToken?: () => Promise<string | null>;
 }) {
   const { tr, language } = useLanguage();
   const [contacts, setContacts] = useState<TrustedContact[]>(
@@ -130,6 +133,7 @@ export function EmergencyQuickActions({
           ),
           message,
         }),
+        getIdToken ? { getIdToken } : undefined,
       );
       const sent = results.filter((r) => r.result.status === 'sent').length;
       const activation = results.some(
@@ -165,7 +169,7 @@ export function EmergencyQuickActions({
     }
     // language/message are derived from tr; rerun identity is fine.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [emailContacts, sendEmail, senderName, senderEmail, language, uid]);
+  }, [emailContacts, sendEmail, senderName, senderEmail, language, uid, getIdToken]);
 
   const statusText = (() => {
     switch (status.kind) {
